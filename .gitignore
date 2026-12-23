@@ -1,0 +1,47 @@
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+*.env
+*.local
+*.key
+*.pem
+*.pfx
+*.p12
+*.kdbx
+.ssh/
+secrets/
+credentials*
+id_rsa*
+id_ed25519*
+docker-compose.override.*
+compose.override.*
+
+# Simulation state, test worlds and backups
+/data/
+/saves/
+/backups/
+.test*
+*.db
+*.db-*
+*.sqlite*
+*.sql
+*.wal
+*.bak
+*.dump
+*.tar
+*.tar.*
+*.tgz
+*.zip
+*.7z
+*.log
+
+# Build output and editor files
+/target/
+node_modules/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.tmp

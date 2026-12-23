@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>GlobeSim · Observatory</title>
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <meta name="theme-color" content="#0b1422" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="GlobeSim" />
+    <link rel="apple-touch-icon" href="/globe-icon.png" />
+    <link rel="icon" href="/globe-icon.png" />
+    <link rel="stylesheet" href="/dip-map.css" />
+    <link rel="stylesheet" href="/diplomacy.css" />
+    <link rel="stylesheet" href="/colonial.css" />
+    <link rel="stylesheet" href="/mobile.css" />
+  </head>
+  <body>
+    <canvas id="sky"></canvas
+    ><canvas
+      id="tactics"
+      style="position: fixed; inset: 0; pointer-events: none"
+    ></canvas>
+    <div id="labels"></div>
+    <header>
+      <div class="brand">
+        <svg
+          viewBox="0 0 40 40"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        >
+          <circle cx="20" cy="20" r="17" />
+          <ellipse
+            cx="20"
+            cy="20"
+            rx="9"
+            ry="17"
+            transform="rotate(28 20 20)"
+          />
+          <path d="M4 12 Q17 28 36 28M6 27 Q19 13 34 13" /></svg
+        >GlobeSim
+      </div>
+      <div id="stats"></div>
+      <button id="report">While away <b id="count"></b></button>
+      <button id="archive">Chronicle</button><button id="wars">Wars</button>
+    </header>
+    <section id="time" class="panel">
+      <div>
+        <small id="connection">CONNECTING</small
+        ><strong id="year">Year 0</strong>
+      </div>
+      <div id="rates">
+        <button data-rate="0" aria-label="Pause">Ⅱ</button
+        ><button data-rate="1">1×</button><button data-rate="10">10×</button
+        ><button data-rate="50">50×</button>
+      </div>
+    </section>
+    <nav class="panel">
+      <button id="home" title="Return to orbit">◎</button
+      ><button id="plus" aria-label="Zoom in">+</button
+      ><button id="minus" aria-label="Zoom out">−</button>
+      <hr />
+      <button id="layers" title="Toggle borders and trade routes">⌘</button
+      ><button id="names" title="Toggle place names">Aa</button>
+    </nav>
+    <aside id="drawer" class="panel" hidden>
+      <button class="close" aria-label="Close">×</button>
+      <div id="content"></div>
+    </aside>
+    <footer>
+      <button id="powers">✧ &nbsp; Divine powers</button
+      ><span id="hint"
+        ><button id="theme">Political ▾</button
+        ><button id="diplomacy">Diplomacy</button
+        ><button id="past">Timeline</button
+        ><button id="following">Following</button
+        ><button id="library">Encyclopedia</button
+        ><button id="legacy">Legacy</button
+        ><button id="space">Orbit</button></span
+      ><button id="places">Settlements ↗</button>
+    </footer>
+    <div id="legend">National borders</div>
+    <button hidden id="return">Replay · Return to live</button>
+    <div id="toast" hidden></div>
+    <div id="startup" role="status">
+      <span>Loading GlobeSim…</span>
+      <button hidden>Reload viewer</button>
+    </div>
+    <script type="module">
+      const status = document.getElementById("startup");
+      const reload = status.querySelector("button");
+      reload.onclick = () => location.reload();
+      function problem(message) {
+        status.querySelector("span").textContent = message;
+        status.hidden = false;
+        reload.hidden = false;
+      }
+      const sky = document.getElementById("sky");
+      sky.addEventListener("webglcontextlost", () =>
+        problem("Graphics paused. Waiting for WebGL to recover…"),
+      );
+      sky.addEventListener("webglcontextrestored", () => {
+        status.hidden = true;
+      });
+      try {
+        await import("./main.js");
+        status.hidden = true;
+      } catch (error) {
+        console.error(error);
+        problem(
+          "GlobeSim couldn’t load. Check that the game server is running and use a browser with WebGL 2.",
+        );
+      }
+    </script>
+  </body>
+</html>

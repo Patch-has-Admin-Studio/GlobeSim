@@ -1,0 +1,17 @@
+services:
+  globe:
+    build: .
+    restart: unless-stopped
+    cpus: "1.5"
+    mem_limit: 3g
+    memswap_limit: 3g
+    environment:
+      YEARS_PER_REAL_DAY: ${YEARS_PER_REAL_DAY:-250}
+      START_PAUSED: ${START_PAUSED:-1}
+      WORLD_SEED: ${WORLD_SEED:-721}
+    ports:
+      - "${GLOBE_IP:-127.0.0.1}:${GLOBE_PORT:-8080}:8080"
+    volumes:
+      - sim_data:/data
+volumes:
+  sim_data:

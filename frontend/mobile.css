@@ -1,0 +1,640 @@
+/* The camera uses the full viewport. Keep interactive controls within the safe area. */
+@media (max-width: 1100px), (max-height: 600px), (pointer: coarse) {
+  :root {
+    --pad-top: env(safe-area-inset-top, 0px);
+    --pad-bottom: env(safe-area-inset-bottom, 0px);
+    --pad-left: env(safe-area-inset-left, 0px);
+    --pad-right: env(safe-area-inset-right, 0px);
+    --bar: calc(58px + var(--pad-top));
+    --dock: calc(60px + var(--pad-bottom));
+    --rail: calc(10px + var(--pad-left));
+    --edge-right: calc(10px + var(--pad-right));
+    --sheet: min(39dvh, 480px);
+    --sidebar: clamp(280px, 35vw, 365px);
+  }
+  body {
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior: none;
+  }
+  button,
+  summary,
+  select {
+    touch-action: manipulation;
+  }
+  button {
+    min-height: 44px;
+    font-size: 13px;
+    padding: 8px 11px;
+  }
+  header,
+  footer {
+    padding-inline: var(--rail) var(--edge-right);
+    gap: 6px;
+    flex-wrap: nowrap;
+    align-items: center;
+    z-index: 2;
+  }
+  header {
+    height: var(--bar);
+    padding-block: calc(6px + var(--pad-top)) 8px;
+    background: linear-gradient(#040a14 40%, #040a14cd 75%, transparent);
+  }
+  header .brand {
+    margin-right: auto;
+    font-size: 18px;
+    gap: 6px;
+  }
+  header .brand svg {
+    width: 29px;
+    color: var(--mint);
+  }
+  header #stats {
+    display: none;
+  }
+  header button {
+    padding: 6px 9px;
+    line-height: 1.2;
+  }
+  #report,
+  #wars {
+    font-variant-numeric: tabular-nums;
+  }
+  footer {
+    height: var(--dock);
+    padding-block: 8px calc(8px + var(--pad-bottom));
+    background: linear-gradient(transparent, #050a13e8 20%, #050a13);
+  }
+  footer #hint {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-bottom: 2px;
+    gap: 5px;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    scrollbar-color: #456076 #0a1523;
+  }
+  footer #hint button {
+    flex: none;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
+  footer > button {
+    flex: none;
+    padding: 5px 8px;
+    line-height: 1.2;
+  }
+  body #time:not([hidden]) {
+    top: var(--bar);
+    left: var(--rail);
+    padding: 4px 6px 4px 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    /* Preserve the system map's display:none when the clock is hidden. */
+  }
+  #connection {
+    font-size: 9px;
+    letter-spacing: 1px;
+  }
+  #year {
+    font-size: 19px;
+    line-height: 1.28;
+  }
+  #rates {
+    gap: 2px;
+  }
+  #rates button {
+    min-width: 44px;
+    padding: 6px;
+  }
+  body:has(#return:not([hidden])) #rates {
+    display: none;
+  }
+  body #return:not([hidden]) {
+    top: var(--bar);
+    left: auto;
+    right: var(--edge-right);
+    transform: none;
+    padding: 6px 10px;
+    max-width: 54vw;
+    line-height: 1.15;
+    z-index: 3;
+  }
+  body #toast {
+    bottom: calc(var(--dock) + 6px);
+    max-width: 85vw;
+    width: max-content;
+    font-size: 13px;
+    padding: 9px 14px;
+    pointer-events: none;
+    text-align: center;
+    z-index: 6;
+  }
+  nav.panel {
+    left: var(--rail);
+    padding: 2px;
+    bottom: calc(var(--dock) + 5px);
+  }
+  nav button {
+    width: 44px;
+    height: 44px;
+  }
+  #legend {
+    bottom: calc(var(--dock) + 10px);
+    min-width: max-content;
+  }
+  body #drawer.panel,
+  body #drawer.panel:has(.studio-title) {
+    padding: 0 14px 16px;
+    overscroll-behavior: contain;
+    scroll-padding-top: 46px;
+    scrollbar-gutter: auto;
+    z-index: 3;
+    border-radius: 15px;
+    background: #091424f5;
+    right: var(--edge-right);
+  }
+  #drawer .close {
+    width: 44px;
+    height: 44px;
+    position: sticky;
+    top: 0;
+    margin: 0 -10px 0 0;
+    background: #0e1d30;
+    z-index: 3;
+  }
+  #content > small:first-child {
+    position: sticky;
+    inset-block-start: 0;
+    margin: 0 -14px 10px;
+    line-height: 44px;
+    height: 44px;
+    background: #0e1d30;
+    z-index: 2;
+    padding: 0 48px 0 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #drawer h2 {
+    font-size: 22px;
+    line-height: 1.18;
+  }
+  #drawer .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #drawer .grid div {
+    font-size: 15px;
+  }
+  #drawer button {
+    overflow-wrap: anywhere;
+  }
+  #drawer .grid button {
+    padding-inline: 6px;
+  }
+  #drawer input,
+  #drawer select {
+    font-size: 16px;
+    min-height: 44px;
+    min-width: 0;
+  }
+  #drawer input[type="range"] {
+    touch-action: pan-y;
+    padding: 0;
+  }
+  #drawer summary {
+    line-height: 1.45;
+    padding-block: 10px;
+    min-height: 42px;
+  }
+  #drawer .row {
+    font-size: 14px;
+  }
+  #labels .tag {
+    min-height: 29px;
+    padding: 4px 7px;
+    line-height: 1.2;
+  }
+  #units .counter,
+  #celestial button {
+    min-height: 30px;
+    padding: 4px 7px;
+    line-height: 1.15;
+  }
+  #celestial button {
+    min-width: 74px;
+    font-size: 11px;
+  }
+  #celestial button small {
+    letter-spacing: 0.6px;
+    font-size: 9px;
+  }
+  .dip-chart-on .dip-key {
+    font-size: 11px;
+    padding: 5px 8px;
+    gap: 4px 10px;
+  }
+  .dip-key span::before {
+    width: 13px;
+  }
+  .dip-chart-on .dip-nodes button {
+    padding-inline: 4px;
+  }
+  body.colonial #col-map .col-sheet {
+    gap: 4px;
+  }
+  body.colonial #col-map .col-mast {
+    gap: 4px;
+    padding-bottom: 0;
+  }
+  body.colonial #col-map .col-mast button {
+    min-height: 42px;
+    font-size: 12px;
+    padding: 5px 7px;
+  }
+  body.colonial #col-map .col-mast strong {
+    font-size: 16px;
+  }
+  body.colonial #col-map .col-legend {
+    gap: 4px 9px;
+    font-size: 11px;
+  }
+  body.colonial #col-map .col-tally,
+  body.colonial #col-map .col-caption {
+    display: none;
+  }
+}
+
+/* Phones and portrait tablets use a sheet. The field and orbit cameras measure its top edge. */
+@media (max-width: 850px) {
+  body #drawer.panel {
+    top: auto;
+    bottom: calc(var(--dock) + 4px);
+    left: var(--rail);
+    width: auto;
+    max-height: var(--sheet);
+  }
+  body:has(#drawer:not([hidden])) #legend {
+    display: none;
+  }
+  body:has(#drawer:not([hidden])) nav.panel {
+    top: calc(var(--bar) + 63px);
+    bottom: auto;
+    left: auto;
+    right: var(--edge-right);
+  }
+  body:has(#drawer:not([hidden])) nav :is(hr, #layers, #names) {
+    display: none;
+  }
+  body:has(#drawer:not([hidden])) #toast {
+    bottom: calc(var(--sheet) + var(--dock) + 8px);
+  }
+  body.dip-chart-on,
+  body.colonial {
+    --sheet: min(35dvh, 410px);
+  }
+  body.dip-chart-on #dip-chart {
+    --side: 0px;
+    --top: calc(var(--bar) + 8px);
+    --bottom: calc(var(--dock) + var(--sheet) + 67px);
+  }
+  body.dip-chart-on:has(#return:not([hidden])) #dip-chart {
+    --top: calc(var(--bar) + 51px);
+  }
+  body.dip-chart-on .dip-key {
+    bottom: calc(var(--dock) + var(--sheet) + 11px);
+    max-width: 94vw;
+  }
+  body.colonial #col-map {
+    padding: var(--bar) var(--edge-right)
+      calc(var(--dock) + var(--sheet) + 14px) var(--rail);
+  }
+  body.colonial:has(#return:not([hidden])) #col-map {
+    padding-top: calc(var(--bar) + 50px);
+  }
+  body.colonial #col-map svg .col-sector {
+    font-size: 27px;
+  }
+}
+@media (max-width: 540px) {
+  header .brand {
+    font-size: 16px;
+    gap: 4px;
+  }
+  header .brand svg {
+    width: 25px;
+  }
+  header .brand::after {
+    display: none;
+  }
+  header button {
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+  header #count:not(:empty) {
+    display: block;
+  }
+  header #report {
+    max-width: 100px;
+  }
+  footer > button {
+    width: 86px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  footer #hint {
+    flex: 1;
+    scroll-snap-type: x mandatory;
+  }
+  footer #hint button {
+    font-size: 12px;
+    padding-inline: 2px;
+    flex: 0 0 calc((100% - 5px) / 2);
+  }
+  footer #hint #library {
+    font-size: 11px;
+  }
+  body:not(:has(#drawer:not([hidden]))) nav.panel {
+    grid-template-columns: repeat(5, 44px);
+    bottom: calc(var(--dock) + 4px);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  nav hr {
+    display: none;
+  }
+  #legend {
+    bottom: calc(var(--dock) + 62px);
+  }
+  body:not(:has(#drawer:not([hidden]))) #toast {
+    bottom: calc(var(--dock) + 58px);
+  }
+  body #time {
+    right: var(--edge-right);
+  }
+  body:has(#return:not([hidden])) #time {
+    right: auto;
+  }
+  #year {
+    font-size: 18px;
+  }
+  #drawer .grid div {
+    font-size: 14px;
+  }
+  body.dip-web-on #dip-chart canvas,
+  body.dip-web-on .dip-nodes {
+    left: 15px;
+    right: 15px;
+    width: calc(100% - 30px);
+  }
+  .dip-chart-on .dip-nodes button {
+    width: 83px;
+  }
+  .dip-chart-on .dip-nodes button[aria-pressed="true"] {
+    width: 100px;
+  }
+  body.colonial #col-map .col-mast strong {
+    display: none;
+  }
+  body.colonial #col-map .col-mast small {
+    max-width: 95px;
+    letter-spacing: 1px;
+  }
+  body.colonial #col-map .col-legend {
+    gap: 4px 6px;
+  }
+  body.colonial #col-map .col-legend i {
+    width: 7px;
+    height: 7px;
+  }
+}
+@media (max-width: 386px) {
+  header .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  footer #hint button {
+    font-size: 11px;
+  }
+}
+@media (max-width: 370px) {
+  header button {
+    padding-inline: 5px;
+  }
+  footer > button {
+    width: 76px;
+  }
+  body #time:not([hidden]) {
+    gap: 2px;
+  }
+  #connection {
+    font-size: 8px;
+  }
+  #year {
+    font-size: 16px;
+  }
+  .dip-chart-on .dip-nodes button {
+    width: 75px;
+  }
+}
+@media (max-width: 850px) and (max-height: 760px) {
+  body:has(#drawer:not([hidden])) nav.panel {
+    display: none;
+  }
+  body.dip-chart-on,
+  body.colonial {
+    --sheet: 32dvh;
+  }
+  body.dip-chart-on .dip-nodes button i {
+    display: none;
+  }
+}
+
+/* A phone rotated to landscape has limited vertical space. Keep side views narrow. */
+@media (min-width: 851px) and (max-width: 1100px),
+  (min-width: 851px) and (max-height: 600px),
+  (min-width: 851px) and (pointer: coarse) {
+  body #drawer.panel {
+    width: var(--sidebar);
+    top: var(--bar);
+    bottom: auto;
+    max-height: calc(100dvh - var(--bar) - var(--dock) - 4px);
+  }
+  body:has(#drawer:not([hidden])) #return:not([hidden]) {
+    right: calc(var(--sidebar) + var(--edge-right) + 8px);
+    max-width: 30vw;
+  }
+  body.dip-chart-on #dip-chart {
+    --top: calc(var(--bar) + 12px);
+    --bottom: calc(var(--dock) + 66px);
+    --side: calc(var(--sidebar) + var(--edge-right) + var(--pad-left) + 10px);
+  }
+  body.dip-web-on #dip-chart canvas,
+  body.dip-web-on .dip-nodes {
+    left: var(--pad-left);
+  }
+  body.dip-chart-on .dip-key {
+    bottom: calc(var(--dock) + 3px);
+    left: calc((100% - var(--side)) / 2 + var(--pad-left));
+    max-width: calc(100% - var(--side) - 10px);
+  }
+  .dip-chart-title {
+    display: none;
+  }
+  body.colonial #col-map,
+  body.colonial:has(#return:not([hidden])) #col-map {
+    padding: var(--bar) calc(var(--sidebar) + var(--edge-right) + 12px)
+      calc(var(--dock) + 4px) var(--rail);
+  }
+  body.colonial:has(#return:not([hidden])) #col-map {
+    padding-top: calc(var(--bar) + 46px);
+  }
+  body.colonial #col-map .col-mast strong {
+    display: none;
+  }
+}
+@media (max-height: 600px) and (orientation: landscape) {
+  nav.panel {
+    grid-template-columns: repeat(5, 44px);
+  }
+  nav hr,
+  body:has(#drawer:not([hidden])) nav.panel {
+    display: none;
+  }
+  #legend {
+    left: auto;
+    right: var(--edge-right);
+    transform: none;
+  }
+  body:has(#drawer:not([hidden])) #legend {
+    display: none;
+  }
+  body.dip-chart-on .dip-nodes button {
+    min-height: 40px;
+    padding: 3px;
+  }
+  body.dip-chart-on .dip-nodes button i {
+    display: none;
+  }
+  body.dip-chart-on .dip-key {
+    font-size: 10px;
+    gap: 2px 8px;
+  }
+  body.dip-web-on #dip-chart {
+    --bottom: calc(var(--dock) + 49px);
+  }
+  body.dip-chart-on #return:not([hidden]) {
+    left: var(--rail);
+    right: auto;
+    min-height: 36px;
+    width: max-content;
+  }
+  body.dip-web-on:has(#return:not([hidden])) #dip-chart {
+    --top: calc(var(--bar) + 44px);
+  }
+  body.colonial #col-map .col-mast strong,
+  body.colonial #col-map .col-id {
+    display: none;
+  }
+  body.colonial #col-map .col-mast small {
+    max-width: 100px;
+    letter-spacing: 1px;
+  }
+  body.colonial #col-map .col-mast button {
+    min-height: 36px;
+  }
+  body.colonial #col-map svg .col-sector {
+    font-size: 34px;
+  }
+}
+@media (max-width: 850px) and (max-height: 600px) and (orientation: landscape) {
+  body.dip-chart-on #drawer.panel,
+  body.colonial #drawer.panel {
+    top: var(--bar);
+    bottom: auto;
+    left: auto;
+    width: 37vw;
+    max-height: calc(100dvh - var(--bar) - var(--dock));
+  }
+  body.dip-chart-on #dip-chart {
+    --side: calc(37vw + var(--edge-right) + var(--pad-left) + 10px);
+    --top: var(--bar);
+  }
+  body.dip-web-on #dip-chart canvas,
+  body.dip-web-on .dip-nodes {
+    left: var(--pad-left);
+  }
+  body.dip-chart-on .dip-key {
+    bottom: calc(var(--dock) + 3px);
+    left: calc((100% - var(--side)) / 2 + var(--pad-left));
+    max-width: calc(100% - var(--side) - 10px);
+  }
+  body.colonial #col-map {
+    padding: var(--bar) calc(37vw + var(--edge-right) + 10px) var(--dock)
+      var(--rail);
+  }
+  body.colonial:has(#return:not([hidden])) #col-map {
+    padding-top: calc(var(--bar) + 42px);
+  }
+  body.colonial #return:not([hidden]) {
+    left: var(--rail);
+    right: auto;
+    min-height: 36px;
+  }
+  body.colonial #col-map .col-mast small {
+    display: none;
+  }
+}
+
+@media (min-width: 541px) and (max-width: 1100px) {
+  footer #hint {
+    flex: 1;
+    scroll-snap-type: x mandatory;
+  }
+  footer #hint button {
+    font-size: 12px;
+    padding-inline: 3px;
+    flex: 0 0 calc((100% - 20px) / 5);
+  }
+}
+@media (min-width: 541px) and (max-width: 790px) {
+  footer #hint button {
+    flex: 0 0 calc((100% - 10px) / 3);
+  }
+}
+@media (min-width: 541px) and (max-width: 640px) {
+  footer #hint button {
+    flex: 0 0 calc((100% - 5px) / 2);
+  }
+}
+@media (max-width: 1100px) {
+  /* The center strip scrolls independently of the two fixed shortcuts. */
+  #powers,
+  #places {
+    position: relative;
+  }
+  #powers::after,
+  #places::before {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 16px;
+    line-height: 1;
+    color: #92b4c7;
+    pointer-events: none;
+  }
+  #powers::after {
+    content: "‹";
+    right: -6px;
+  }
+  #places::before {
+    content: "›";
+    left: -6px;
+  }
+  #labels {
+    clip-path: inset(var(--bar) 0 var(--dock) 0);
+  }
+}

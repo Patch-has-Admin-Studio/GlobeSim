@@ -1,0 +1,15 @@
+name: GlobeSim
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --experimental-default-type=module --test tests/*.mjs
+      - run: docker compose config --quiet
+      - run: sh smoke.sh

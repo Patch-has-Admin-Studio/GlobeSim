@@ -1,0 +1,89 @@
+#hint #diplomacy {
+  color: var(--mint);
+  border-color: #47878085;
+}
+.embassy h2 {
+  margin-bottom: 10px;
+}
+.embassy select {
+  margin: 9px 0;
+}
+.dip-switch,
+.dip-tabs,
+.dip-stats {
+  display: flex;
+  gap: 5px;
+}
+.dip-switch button,
+.dip-tabs button {
+  padding: 8px 5px;
+  flex: 1;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.dip-switch button:last-child {
+  color: var(--mint);
+}
+.dip-tabs {
+  margin-bottom: 14px;
+  border-bottom: 1px solid #b1d0ff24;
+}
+.dip-tabs button {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+.dip-tabs button.active {
+  border-bottom: 2px solid var(--mint);
+}
+.dip-stats {
+  margin-block: 8px 16px;
+}
+.dip-stats div {
+  flex: auto;
+  font-size: 19px;
+  padding: 9px 7px;
+  border-radius: 9px;
+  background: #ffffff09;
+}
+.dip-stats small {
+  font-size: 9px;
+  letter-spacing: 0.75px;
+}
+.dip-rank {
+  display: flex;
+  width: 100%;
+  position: relative;
+  background: transparent;
+  border: 0;
+  justify-content: space-between;
+  margin: 6px 0;
+  padding: 10px 4px;
+}
+.dip-rank i {
+  height: 3px;
+  background: linear-gradient(to right, #4485ab, #87e4d0);
+  position: absolute;
+  bottom: 0;
+  border-radius: 5px;
+  left: 0;
+}
+.dip-event {
+  padding: 12px 6px;
+  border-top: var(--edge);
+}
+.dip-event small {
+  color: var(--mint);
+  margin-bottom: 4px;
+}
+.embassy .grid button {
+  font-size: 13px;
+  padding: 9px 4px;
+}
+.embassy .grid button[data-action="dip-order-Declare war"] {
+  color: #ffaf9e;
+}
+.embassy details button {
+  padding: 5px 9px;
+  margin: 3px;
+}
