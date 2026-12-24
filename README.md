@@ -1,8 +1,14 @@
 # GlobeSim
 
+<a href="https://www.youtube.com/shorts/NxaWA_zgNsY"><img align="right" width="135" alt="Watch the GlobeSim trailer on YouTube" src="docs/images/trailer.jpg"></a>
+
 Watch 18 small communities grow into cities, invent technology, trade, fight wars and settle other worlds. Follow one family, inspect a school, trace a shipment or intervene in a peace negotiation. The world keeps running while the server is on, even when you close the browser.
 
+**[▶ Watch the 16-second trailer](https://www.youtube.com/shorts/NxaWA_zgNsY)** · [Watch on TikTok](https://www.tiktok.com/@patch.has.admin/video/7722599729053404434)
+
 **GlobeSim runs on your own computer.** Each installation has its own world. A Rust server saves the simulation in SQLite, and your browser draws the 3D globe. All game assets are included.
+
+<br clear="right">
 
 ## Start playing with Docker
 
