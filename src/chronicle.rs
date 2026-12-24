@@ -70,6 +70,14 @@ pub fn milestones(tx: &Connection, s: &Sim) -> bool {
             | "Cultural revolution"
             | "Colony lost"
             | "Expedition"
+            | "Landfall"
+            | "Succession crisis"
+            | "Royal marriage"
+            | "Union"
+            | "First contact"
+            | "Domestication"
+            | "World wonder"
+            | "Archaeology"
             | "Encirclement" => e.kind.as_str(),
             _ => continue,
         };

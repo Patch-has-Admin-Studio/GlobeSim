@@ -23,13 +23,28 @@ export function urbanPlan(c, detail, blocks) {
     if (Math.abs(x) >= edge || Math.abs(z) >= edge) return [x, z];
     const bank =
       clamp((edge - Math.abs(x)) / 22) * clamp((edge - Math.abs(z)) / 22);
-    const bendX =
-      (Math.sin(z * 0.068 + phase) * 2.1 + Math.sin(z * 0.144 - phase) * 0.46) *
-      cross;
+    const bendX = t.river
+      ? Math.sin(z * 0.061) * 2.6 + Math.sin(z * 0.22) * 0.48
+      : (Math.sin(z * 0.068 + phase) * 2.4 +
+          Math.sin(z * 0.144 - phase) * 0.46) *
+        cross;
     const bendZ =
       (Math.sin(x * 0.07 - phase) * 2.1 + Math.sin(x * 0.139 + phase) * 0.41) *
       length;
     return [x + bank * bendX * clamp((Math.abs(x) - 2) / 17), z + bank * bendZ];
+  }
+  // Let the outer blocks give way to woodlots and lanes. Keep through
+  // streets and port approaches at their original addresses for commuters.
+  function fringe(x, z) {
+    if (blocks < 4) return 0;
+    const a = Math.atan2(z, x);
+    const limit =
+      0.94 +
+      0.072 * Math.sin(3 * a + phase) +
+      0.045 * Math.sin(7 * a - phase) +
+      (coast ? (0.085 * z) / edge : 0) -
+      (t.river ? (0.07 * x) / edge : 0);
+    return clamp((Math.hypot(x, z) / edge - limit + 0.065) * 8);
   }
   const lots = [],
     parks = [];
@@ -43,6 +58,11 @@ export function urbanPlan(c, detail, blocks) {
       const valley = alpine ? Math.sin(z * 0.045 + phase) * 0.23 : 0;
       const radial = Math.hypot(x / edge + valley, z / edge);
       const slope = alpine && radial > 0.72 && key < 0.33;
+      const outer = fringe(x, z);
+      if (outer > 0 && outer > key) {
+        parks.push({ x, z, kind: "woodlot" });
+        continue;
+      }
       const green =
         blocks > 2 &&
         distance > 17 &&
@@ -64,19 +84,54 @@ export function urbanPlan(c, detail, blocks) {
           const gx = x + u * 3.5,
             gz = z + v * 3.5;
           const noiseAtLot = noise(gx * 2, gz * 2, seed);
-          const charge = (coast ? -gz * 0.22 : 0) + (t.river ? gx * 0.19 : 0);
+          const bank = t.river
+            ? gx - Math.sin(gz * 0.061) * 2.6 - Math.sin(gz * 0.22) * 0.63
+            : 0;
+          const charge = (coast ? -gz * 0.26 : 0) + bank * 0.27;
+          // Through roads fill in first. River crossings draw activity onto
+          // the east-west axis, port traffic onto the north-south axis.
+          const approach = Math.min(
+            Math.abs(gx) * (t.river ? 1.3 : 1),
+            Math.abs(gz) * (coast ? 1.3 : 1),
+          );
+          const corridor =
+            Math.min(13, distance * 0.26) * Math.exp(-approach / 5);
           // Earlier settlements cluster along the water, later ones
           // follow the easier passes rather than a perfectly round rim.
           const score =
             Math.hypot(gx + valley * edge, gz) +
-            charge +
+            charge -
+            corridor +
             (key - 0.5) * Math.min(distance * 0.26, 8) +
             noiseAtLot * 0.45;
           lots.push({ gx, gz, score, jitter: (noiseAtLot - 0.5) * 0.12 });
         }
     }
   lots.sort((a, b) => a.score - b.score);
-  return { map, lots, parks, coast, alpine, dry, seed, edge, phase };
+  const count =
+    detail.city.district.counts?.reduce((a, b) => a + b, 0) ?? lots.length;
+  const developed = new Set();
+  const address = (x, z) => Math.floor(x / 12) * 128 + Math.floor(z / 12);
+  for (const { gx, gz } of lots.slice(0, count)) developed.add(address(gx, gz));
+  if (blocks > 1) developed.add(address(6, -6));
+  const urban = (x, z) =>
+    developed.has(address(x - 0.1, z - 0.1)) ||
+    developed.has(address(x + 0.1, z - 0.1)) ||
+    developed.has(address(x - 0.1, z + 0.1)) ||
+    developed.has(address(x + 0.1, z + 0.1));
+  return {
+    map,
+    fringe,
+    urban,
+    lots,
+    parks,
+    coast,
+    alpine,
+    dry,
+    seed,
+    edge,
+    phase,
+  };
 }
 
 // Keep the first service of each kind near the historic core for tours.
@@ -126,7 +181,8 @@ export function layoutLot(plan, l) {
   };
 }
 
-export function drawRoads(plan, modern, box) {
+export function drawRoads(plan, modern, box, approaches = []) {
+  const entries = approaches.filter((r) => !r.rail).map((r) => r.points[0]);
   const { map, edge, alpine, dry } = plan;
   const street = modern
     ? 0x464a4c
@@ -157,14 +213,40 @@ export function drawRoads(plan, modern, box) {
       let a = p(-end);
       for (let q = -end + 6; q <= end; q += 6) {
         const b = p(q);
-        seg(a, b, width, 0.055, 0.11, street, 0.14);
-        if (modern) seg(a, b, 0.038, 0.119, 0.01, 0xe0ca90, -1.8);
+        const x = side ? i : q - 3,
+          z = side ? q - 3 : i;
+        const access = entries.some(([u, , v]) =>
+          side ? u === i && z * v >= 0 : v === i && x * u >= 0,
+        );
+        // Avoid building an empty street grid through every woodland.
+        if (
+          i !== 0 &&
+          !access &&
+          !plan.urban(x, z) &&
+          !plan.urban(...(side ? [x, z - 6] : [x - 6, z])) &&
+          !plan.urban(...(side ? [x, z + 6] : [x + 6, z]))
+        ) {
+          a = b;
+          continue;
+        }
+        const lane =
+          !access && i !== 0 && (!plan.urban(x, z) || plan.fringe(x, z) > 0.56);
+        seg(
+          a,
+          b,
+          lane ? 0.56 : width,
+          0.055,
+          0.11,
+          lane ? (dry ? 0xbf9e6a : 0x8a8254) : street,
+          0.14,
+        );
+        if (modern && !lane) seg(a, b, 0.038, 0.119, 0.01, 0xe0ca90, -1.8);
         a = b;
       }
     }
   }
 }
-export function drawParks(plan, add, detail) {
+export function drawParks(plan, add, detail, landmark) {
   const { map, parks, alpine, dry, seed } = plan;
   const box = (...args) => add("box", ...args);
   const ornament =
@@ -174,7 +256,7 @@ export function drawParks(plan, add, detail) {
   const wet = detail.tile.river || detail.tile.rain > 0.35;
   function tree(x, z, h, shade) {
     add("round", x, 0.28 * h, z, 0.1, 0.56 * h, 0.1, 0x604732);
-    const canopy = alpine ? "tree" : "rock";
+    const canopy = alpine ? "tree" : "crown";
     add(
       canopy,
       x,
@@ -199,6 +281,16 @@ export function drawParks(plan, add, detail) {
   }
   for (const { x: gx, z: gz, kind } of parks) {
     const [x, z] = map(gx, gz);
+    if (kind === "woodlot" || !plan.urban(gx, gz)) {
+      const count = dry ? 4 : 10;
+      for (let i = 0; i < count; i++) {
+        const u = noise(gx + i, gz, seed),
+          v = noise(gx, gz - i - 1, seed);
+        const [a, b] = map(gx + 8.6 * (u - 0.5), gz + 8.6 * (v - 0.5));
+        tree(a, b, 1.1 + v * 1.9, u);
+      }
+      continue;
+    }
     if (kind === "court") {
       box(x, 0.048, z, 3.02, 0.09, 3.02, green);
       tree(x - 0.47, z + 0.3, 1.55, noise(gx, gz, seed));
@@ -216,6 +308,10 @@ export function drawParks(plan, add, detail) {
           tree(x + s * 3.43, z + k * 3.43, 2.08, k * s);
           box(x + s * 2.64, 0.24, z + k * 1.64, 0.38, 0.28, 1.49, 0x87583d);
         }
+      }
+      if (landmark) {
+        landmark(x, z);
+        continue;
       }
       add("round", x, 0.17, z, 3.8, 0.24, 3.8, 0x8a7968);
       add("round", x, 0.34, z, 3.14, 0.22, 3.14, ornament);

@@ -1,8 +1,11 @@
+import { campaignCountries, countryName, settlementLabel } from "./country.js";
+
 export const layers = {
-  Political: ["National borders", (c) => c.nation],
+  Political: ["National borders · ★ Capital", (c) => c.nation],
   Population: ["Residents · 10 to 100 million", (c) => Math.log10(1 + c.n) / 8],
   Economy: ["Wealth · 0 to 1,000", (c) => c.wealth / 1000],
   Resources: ["Iron reserve · 0 to 19,000", (c) => c.ore / 19000],
+  Transport: ["Roads · Rail · Ports · Red shows overload", (c) => c.trade],
   Trade: ["Trade dependence", (c) => c.trade],
   Military: ["Training and readiness", (c) => c.troops],
   Religion: ["Shared faith", (c) => c.creed],
@@ -79,7 +82,7 @@ export function explorer({
   const list = (...a) => '<div class="grid">' + a.join("") + "</div>";
   const visit = (c) =>
     row(
-      c.name + " · " + c.stage,
+      settlementLabel(read().state, c) + " · " + c.stage,
       fmt(c.n) + " people · " + c.leader,
       "go" + c.tile,
     );
@@ -95,7 +98,9 @@ export function explorer({
     $("theme").textContent = key + "  ▾";
     $("legend").innerHTML =
       layers[key][0] +
-      (["Political", "Terrain", "Religion", "Culture"].includes(key)
+      (["Political", "Terrain", "Transport", "Religion", "Culture"].includes(
+        key,
+      )
         ? ""
         : "<i></i>");
   }
@@ -341,7 +346,14 @@ export function explorer({
             "Last survivor",
             "Industrial revolution",
             "Automation",
-            "Independence","Space war","Federation","Coalition","Betrayal","League","Cold war","Colonial revolt",
+            "Independence",
+            "Space war",
+            "Federation",
+            "Coalition",
+            "Betrayal",
+            "League",
+            "Cold war",
+            "Colonial revolt",
             "Spaceflight",
             "Planetfall",
             "Colony lost",
@@ -363,7 +375,7 @@ export function explorer({
   function library(q = "") {
     panel(
       "Encyclopedia",
-      '<h2>World records</h2><input id="search" placeholder="Name, discovery, event or faith"><div id="matches"></div>',
+      '<h2>World records</h2><input id="search" placeholder="Town, country, person or event"><div id="matches"></div>',
       "library",
     );
     const input = $("search");
@@ -372,9 +384,16 @@ export function explorer({
       const term = input.value.toLowerCase().trim(),
         snap = read().state;
       const matches = snap.cities.filter((c) =>
-        [c.name, c.leader, c.creed, c.house, c.stage, c.state, c.regime].some(
-          (x) => x.toLowerCase().includes(term),
-        ),
+        [
+          c.name,
+          countryName(snap, c.nation),
+          c.leader,
+          c.creed,
+          c.house,
+          c.stage,
+          c.state,
+          c.regime,
+        ].some((x) => x?.toLowerCase().includes(term)),
       );
       const data = await get(
         "search?year=" + snap.year + "&q=" + encodeURIComponent(term),
@@ -505,9 +524,7 @@ export function explorer({
         .map((w) =>
           row(
             w.cause,
-            s.cities[w.sides[0]].name +
-              " × " +
-              s.cities[w.sides[1]].name +
+            campaignCountries(s, w).join(" × ") +
               " · " +
               fmt(w.losses[0] + w.losses[1]) +
               " lost",

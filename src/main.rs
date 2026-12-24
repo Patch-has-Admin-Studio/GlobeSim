@@ -4,19 +4,31 @@ mod colonial;
 mod diplomacy;
 mod ecology;
 mod future;
+mod geography;
 mod living;
+mod marches;
+mod network;
 #[cfg(test)]
 mod phase_tests;
 mod politics;
 mod pop;
+mod powers;
+mod service;
 mod sim;
 mod systems;
 mod theater;
+mod trains;
+mod travel;
 mod war;
 mod world;
 use sim::*;
 fn run(n: u64) -> u64 {
-    let mut s = Sim::new(721);
+    let mut s = Sim::new(
+        std::env::var("REPLAY_SEED")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(721),
+    );
     let mut events = 0;
     let mut hash = 0u64;
     for _ in 0..n {
@@ -29,6 +41,7 @@ fn run(n: u64) -> u64 {
             }
         }
         if s.year % 500 == 0 || s.year == 1 {
+            println!("territory {:?}", s.land_totals());
             println!(
                 "research {} automated {} settlements beyond Earth {:?} people {}",
                 s.labs.iter().filter(|l| l.levels.contains(&4)).count(),
@@ -53,10 +66,15 @@ fn run(n: u64) -> u64 {
     for b in bincode::serialize(&s)
         .unwrap()
         .into_iter()
+        .chain(bincode::serialize(&s.network).unwrap())
+        .chain(bincode::serialize(&s.service).unwrap())
+        .chain(bincode::serialize(&s.front).unwrap())
+        .chain(bincode::serialize(&s.marches).unwrap())
         .chain(bincode::serialize(&s.living).unwrap())
         .chain(bincode::serialize(&s.systems).unwrap())
         .chain(bincode::serialize(&s.labs).unwrap())
         .chain(bincode::serialize(&(&s.diplomacy, &s.colonial)).unwrap())
+        .chain(bincode::serialize(&(&s.realms, &s.pioneers, &s.forces, &s.corridors)).unwrap())
         .chain(bincode::serialize(&(&s.politics, &s.fields)).unwrap())
     {
         hash = hash.wrapping_mul(31).wrapping_add(b as u64)
@@ -66,8 +84,14 @@ fn run(n: u64) -> u64 {
 }
 
 mod archive;
+mod corridors;
 mod db;
 mod district;
+mod forces;
+mod front;
+mod frontiers;
+mod gazette;
+mod realms;
 use axum::{
     extract::{
         ws::{Message, WebSocketUpgrade},
@@ -107,8 +131,40 @@ impl Game {
         }
     }
 }
-async fn state(State(g): State<Shared>) -> Json<Value> {
-    Json(g.lock().unwrap().snapshot())
+fn wire(text: String, deflate: bool) -> Message {
+    if deflate {
+        Message::Binary(miniz_oxide::deflate::compress_to_vec_zlib(
+            text.as_bytes(),
+            1,
+        ))
+    } else {
+        Message::Text(text)
+    }
+}
+async fn state(
+    State(g): State<Shared>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    let payload = g.lock().unwrap().snapshot();
+    let accept = headers
+        .get("accept-encoding")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    if accept.split(',').any(|t| t.trim() == "deflate") {
+        let body =
+            miniz_oxide::deflate::compress_to_vec_zlib(&serde_json::to_vec(&payload).unwrap(), 1);
+        (
+            [
+                ("content-type", "application/json"),
+                ("content-encoding", "deflate"),
+                ("vary", "Accept-Encoding"),
+            ],
+            body,
+        )
+            .into_response()
+    } else {
+        Json(payload).into_response()
+    }
 }
 async fn globe(State(g): State<Shared>) -> Json<Value> {
     let g = g.lock().unwrap();
@@ -229,6 +285,9 @@ async fn power(
     }
     g.s.act(&c.cmd, c.tile)
         .map_err(|s| (StatusCode::BAD_REQUEST, s))?;
+    if g.s.speed == 0 {
+        g.elapsed = 0.;
+    }
     g.save();
     Ok(Json(g.snapshot()))
 }
@@ -238,6 +297,7 @@ async fn ws(
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     ws.on_upgrade(move |mut socket| async move {
+        let deflate = q.get("codec").is_some_and(|v| v == "deflate");
         let (mut rx, first) = {
             let g = g.lock().unwrap();
             let token = format!("{},{},{}", g.s.year, g.s.revision, g.s.speed);
@@ -245,7 +305,7 @@ async fn ws(
             (g.notify.subscribe(), first)
         };
         if let Some(first) = first {
-            if socket.send(Message::Text(first)).await.is_err() {
+            if socket.send(wire(first, deflate)).await.is_err() {
                 return;
             }
         }
@@ -253,7 +313,7 @@ async fn ws(
             tokio::select! {
                 v=rx.recv()=> {
                     let Ok(v)=v else {break};
-                    if socket.send(Message::Text(v)).await.is_err(){break}
+                    if socket.send(wire(v,deflate)).await.is_err(){break}
                 },
                 v=socket.recv()=>if matches!(v,None|Some(Err(_))|Some(Ok(Message::Close(_)))){break}
             }
@@ -298,7 +358,7 @@ async fn main() {
         db,
         elapsed: 0.,
         rate,
-        notify: broadcast::channel(8).0,
+        notify: broadcast::channel(2).0,
     }));
     let clock = g.clone();
     std::thread::spawn(move || {
@@ -308,7 +368,9 @@ async fn main() {
             let mut g = clock.lock().unwrap();
             g.elapsed += last.elapsed().as_secs_f64() * rate * g.s.speed as f64 / 86400.;
             last = Instant::now();
-            if g.elapsed >= 1. {
+            if g.s.speed == 0 {
+                g.elapsed = 0.;
+            } else if g.elapsed >= 1. {
                 g.elapsed -= 1.;
                 g.s.tick();
                 g.save();
@@ -317,6 +379,9 @@ async fn main() {
     });
     let app = Router::new()
         .route("/api/state", get(state))
+        .route("/api/council", post(realms::order))
+        .route("/api/gazette", get(gazette::edition))
+        .route("/api/book", get(gazette::book))
         .route("/api/diplomacy", post(diplomacy::direct))
         .route("/api/treaties", get(diplomacy::treaties))
         .route("/api/brush", post(brush::brush))
@@ -325,6 +390,7 @@ async fn main() {
         .route("/api/stories", get(chronicle::stories))
         .route("/api/line/:city", get(chronicle::line))
         .route("/api/timeline", get(archive::timeline))
+        .route("/api/muster", get(service::muster))
         .route("/api/search", get(archive::search))
         .route("/api/globe", get(globe))
         .route("/api/mesh", get(mesh))
@@ -332,6 +398,9 @@ async fn main() {
         .route("/api/tile/:id", get(tile))
         .route("/api/history", get(history))
         .route("/api/power", post(power))
+        .route("/api/powers", get(powers::guide))
+        .route("/api/preview", post(powers::preview))
+        .route("/api/intervene", post(powers::enact))
         .route("/ws", get(ws))
         .fallback_service(tower_http::services::ServeDir::new("frontend"))
         .with_state(g);
@@ -418,10 +487,11 @@ mod tests {
         let mut db = db::Db::open(":memory:");
         s.act("Conflict", id).unwrap();
         db.save(&mut s);
-        let f: String =
-            db.0.query_row("SELECT frame FROM battles", [], |r| r.get(0))
-                .unwrap();
-        let frame: Value = serde_json::from_str(&f).unwrap();
+        let frame: serde_json::Value =
+            db.0.query_row("SELECT frame FROM battles", [], |r| {
+                Ok(crate::archive::decode_frame(r.get_ref(0)?).unwrap())
+            })
+            .unwrap();
         assert_eq!(frame["impact"][0]["n"], 64);
         assert!(frame["impact"][1]["order"].is_string());
     }

@@ -8,6 +8,7 @@ export function structures({
   types,
   lots,
   root,
+  urban,
   box,
   add,
   extent,
@@ -25,9 +26,10 @@ export function structures({
     if (types.length === lots.length) types.pop();
     types.splice(Math.min(8 + k, types.length), 0, publicLots[k] + 8);
   }
-  if (modern) {
+  if (modern && detail.road !== false) {
     for (let i = -extent + 6; i <= extent - 6; i += 12) {
       for (let j = -extent + 6; j <= extent - 6; j += 12) {
+        if (!urban(i, j)) continue;
         for (let l = 0; l < 4; l++)
           box(
             i - 0.42 + l * 0.27,
@@ -43,14 +45,17 @@ export function structures({
         box(i + 0.67, 2.2, j + 0.8, 0.36, 0.13, 0.17, 0xffd598);
       }
     }
+  }
+  if (detail.rail ?? modern) {
     for (let side of [-1, 1]) {
-      const sideX = side * 1.25;
+      const sideX = side * 1.14;
       for (let z = -extent; z < extent; z += 5) {
         box(sideX, 0.07, z, 0.046, 0.14, 4.95, 0x6d6563);
         for (let k = -2; k <= 2; k++)
           box(sideX, 0.145, z + k, 0.48, 0.1, 0.09, 0x5a4842);
       }
-      box(sideX, 0.22, 0, 0.08, 0.08, extent * 2, 0x899198);
+      for (const offset of [-0.16, 0.16])
+        box(sideX + offset, 0.22, 0, 0.058, 0.08, extent * 2, 0x899198);
     }
   }
   if (t.river && (!p || p.infrastructure > 0.17)) {
@@ -71,18 +76,47 @@ export function structures({
     box(0, 3, -extent, 16, 7, 6, 0x837a6c);
     box(0, 1.6, -extent + 3.02, 2.2, 3.2, 0.14, 0x171819);
   }
-  if (c.era >= 9) {
+  if (detail.power == null ? modern : detail.power > 0) {
     for (let i = -extent; i <= extent; i += 12) {
       const z = -extent - 4;
       box(i, 3, z, 0.15, 6, 0.16, 0x535563);
-      box(i, 5.6, z, 1.75, 0.1, 0.1, 0x393e4a);
+      box(i, 5.6, z, 0.1, 0.1, 1.75, 0x393e4a);
+      if (i >= extent) continue;
       for (const k of [-0.7, 0, 0.7])
-        box(i + 6, 5.56, z + k, 12, 0.032, 0.032, 0x30323a);
+        for (let j = 0; j < 4; j++) {
+          const y1 = 5.65 - j * (4 - j) * 0.14;
+          const y2 = 5.65 - (j + 1) * (3 - j) * 0.14;
+          box(
+            i + 1.5 + j * 3,
+            (y1 + y2) / 2,
+            z + k,
+            Math.hypot(3, y2 - y1),
+            0.032,
+            0.032,
+            0x30323a,
+            0,
+            Math.atan2(y2 - y1, 3),
+          );
+        }
+    }
+    if (c.era >= 10) {
+      const x = extent * 0.73,
+        z = -extent - 10;
+      root.userData.generator = { x, z };
+      add("round", x, 3.62, z, 0.35, 7.24, 0.35, 0xd1d6cd);
+      box(x, 7.13, z, 0.61, 0.65, 1.18, 0xd1d6cd);
+      add("rock", x, 7.13, z + 0.67, 0.49, 0.49, 0.55, 0xd28943);
     }
   }
-  if (c.scars > 0 && lots.length > 0) {
-    box(0, 0.86, 3, 0.68, 1.72, 0.68, 0x858a89);
-    add("cone", 0, 2, 3, 0.78, 0.55, 0.78, 0xc1b8a1);
+  if ((p?.scars ?? c.scars) > 0 && lots.length > 0) {
+    const [x, z] =
+      extent > 18 ? root.userData.streetMap(6, -2.57) : [extent - 2.45, -3];
+    add("octagon", x, 0.19, z, 1.2, 0.36, 1.2, 0x747268);
+    box(x, 0.99, z, 0.63, 1.34, 0.63, 0x999489);
+    add("cone", x, 1.92, z, 0.66, 0.55, 0.66, 0xbdbdb0);
+    box(x, 1.13, z + 0.318, 0.44, 0.53, 0.048, 0x533c2a);
+    for (let j = 0; j < 3; j++)
+      box(x, 1.26 - j * 0.13, z + 0.352, 0.29, 0.036, 0.024, 0xd9bd82);
   }
 }
 export function activity(root, c, d, extent, rand) {
@@ -98,8 +132,8 @@ export function activity(root, c, d, extent, rand) {
       weather === "Hurricane" ||
       weather === "Snow" ||
       weather === "Blizzard";
-  const particleCount = wet ? 1100 : 0;
-  const train = !!(c?.era >= 9 && !camp),
+  const particleCount = wet ? (root.userData.mobile ? 480 : 1100) : 0;
+  const train = !!(c?.n && (d.rail ?? c.era >= 9) && !camp),
     coast = d.zone === "Coast";
   const add = (array, shape, material, n, step) => {
     if (!n) return;
@@ -121,22 +155,42 @@ export function activity(root, c, d, extent, rand) {
     mat = (color) => new T.MeshStandardMaterial({ color });
   if (c?.n && d.life) streets(root, c, d, extent, scene, add, motion, mat, box);
   wildlife(root, d, c, extent, motion, add, box, mat);
-  if (train)
-    add(motion, box(), mat(0x456880), 9, (o, i, time) => {
+  if (root.userData.generator) {
+    const { x, z } = root.userData.generator;
+    add(motion, box(), mat(0xe6e9db), 3, (o, i, time) => {
+      const a = time * 1.27 + (i * Math.PI * 2) / 3;
       o.position.set(
-        1.25,
-        0.53,
-        ((time * 3 + i * 1.67) % (2 * extent)) - extent,
+        x - 1.47 * Math.sin(a),
+        7.13 + 1.47 * Math.cos(a),
+        z + 0.63,
       );
-      o.scale.set(0.48, 0.57, 1.54);
+      o.rotation.z = a;
+      o.scale.set(0.18, 2.88, 0.11);
     });
+  }
+  if (train) {
+    const bands = [
+      [0.42, 0.32, 0.49, 0x365974],
+      [0.651, 0.136, 0.508, 0x172833],
+      [0.749, 0.082, 0.51, 0xebae54],
+    ];
+    for (const [height, h, w, color] of bands)
+      add(motion, box(), mat(color), 16, (o, i, time) => {
+        const side = i < 8 ? 1 : -1;
+        const pos = ((time * 3.3 + (i % 8) * 1.67) % (2 * extent)) - extent;
+        o.position.set(side * 1.14, height, pos * side);
+        o.scale.set(w, h, 1.54);
+      });
+  }
   if (d.life) portTraffic(root, c, d, scene, motion);
   if (c?.era >= 12)
     add(motion, box(), mat(0xd6e6e9), 2, (o, i, time) => {
       o.position.set(((time * 18) % 300) - 150, 24, 1);
       o.scale.set(i ? 0.33 : 3, 0.21, i ? 3 : 0.45);
     });
-  const lights = (root.userData.lots || []).slice(0, 500);
+  const plots = root.userData.lots || [];
+  const lights = plots.filter((l) => !l.ruin && !l.building).slice(0, 500);
+  const ruins = plots.filter((l) => l.ruin);
   const bulbs = add(
     night,
     new T.SphereGeometry(0.085, 5, 5),
@@ -145,7 +199,7 @@ export function activity(root, c, d, extent, rand) {
     (o, i) => o.position.set(lights[i].x + 0.7, 1.04, lights[i].z + 1),
   );
   const fireCount = Math.min(
-    lights.length,
+    ruins.length,
     Math.ceil((c?.damage > 0.08 ? c.damage : 0) * 28),
   );
   const smoke = add(
@@ -158,7 +212,7 @@ export function activity(root, c, d, extent, rand) {
     }),
     fireCount * 7,
     (o, i, time) => {
-      const p = lights[Math.floor(i / 7)],
+      const p = ruins[Math.floor(i / 7)],
         h = (i + time * 1.2) % 7;
       o.position.set(p.x + h * 0.26, h + 1, p.z);
       o.scale.setScalar(h * 0.28);
@@ -170,7 +224,7 @@ export function activity(root, c, d, extent, rand) {
     new T.MeshBasicMaterial({ color: 0xff7725 }),
     fireCount,
     (o, i, time) => {
-      const p = lights[i];
+      const p = ruins[i];
       o.position.set(p.x, 1, p.z);
       o.scale.y = 1.4 + 0.5 * Math.cos(time * 8 + i);
     },
@@ -185,17 +239,29 @@ export function activity(root, c, d, extent, rand) {
     }),
     particleCount,
     (o, i, time) => {
+      const snow = weather === "Snow" || weather === "Blizzard";
       o.position.set(
-        Math.sin(i * 127) * 43,
-        22 - ((i * 3.4 + time * 8) % 24),
+        Math.sin(i * 127) * 43 + (snow ? Math.sin(time + i) * 1.07 : 0),
+        22 - ((i * 3.4 + time * (snow ? 2.4 : 8)) % 24),
         Math.sin(i * 413) * 42,
       );
-      o.scale.set(0.02, weather === "Snow" ? 0.05 : 0.36, 0.02);
+      o.scale.set(
+        snow ? 0.059 : 0.02,
+        snow ? 0.057 : 0.36,
+        snow ? 0.058 : 0.02,
+      );
     },
   );
-  if (coast || d.zone === "Ocean") {
-    const shore = camp && coast && d.zone !== "Ocean";
-    const water = new T.PlaneGeometry(480, 420, shore ? 480 : 120, 96);
+  // Unsettled coasts already have water at the elevation of their height field.
+  if ((coast && c?.n) || d.zone === "Ocean") {
+    const shore = coast && root.userData.region;
+    const edge = shore ? shore.waterline : -210;
+    const water = new T.PlaneGeometry(
+      480,
+      420,
+      shore ? (root.userData.mobile ? 240 : 480) : 120,
+      root.userData.mobile ? 64 : 96,
+    );
     water.rotateX(-Math.PI / 2);
     if (shore) {
       // Concentrate the mesh at the beach and follow the sand line.
@@ -203,22 +269,13 @@ export function activity(root, c, d, extent, rand) {
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i),
           v = (p.getZ(i) + 210) / 420;
-        p.setZ(
-          i,
-          -210 +
-            420 * v * v +
-            (Math.sin(x * 0.33) * 1.6 + Math.cos(x * 0.63) * 0.5) * (1 - v),
-        );
+        p.setZ(i, -210 + 420 * v * v + (shore.shore(x) - edge) * (1 - v * v));
       }
       water.computeBoundingSphere();
     }
-    const shader = oceanMaterial();
+    const shader = oceanMaterial(!!shore);
     const ocean = new T.Mesh(water, shader);
-    ocean.position.set(
-      0,
-      0.14,
-      d.zone === "Ocean" ? 0 : 210 + (shore ? 10.35 : extent + 28),
-    );
+    ocean.position.set(0, 0.14, 210 + edge);
     root.userData.water = ocean;
     scene.add(ocean);
     motion.push((time) => (shader.uniforms.time.value = time));
@@ -227,12 +284,7 @@ export function activity(root, c, d, extent, rand) {
     if (root.userData.water)
       root.userData.water.material.uniforms.sun.value = day;
     root.userData.cascade?.(time);
-    if (root.userData.leaves)
-      root.userData.leaves.material.color.setRGB(
-        1,
-        0.88 + 0.12 * Math.cos(time * 0.047),
-        0.75 + 0.2 * Math.cos(time * 0.047),
-      );
+    for (const fx of root.userData.effects) fx(time, day, weatherOn);
     if (rain) rain.visible = weatherOn;
     if (bulbs) bulbs.visible = day < 0.85;
     for (const fn of motion) fn(time);

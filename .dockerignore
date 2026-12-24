@@ -5,6 +5,7 @@
 !src/
 src/*
 !src/*.rs
+!src/powers.txt
 !frontend/
 frontend/*
 !frontend/*.js

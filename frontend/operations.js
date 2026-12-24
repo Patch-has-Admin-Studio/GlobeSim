@@ -1,7 +1,24 @@
+import { detailed, sectorFrame, commandDesk, roster } from "./front.js";
+import { inspectRolls, fromRoll } from "./service.js";
 import { fieldView, branch } from "./field.js";
+import { journeyLine } from "./journey.js";
+import { campaignCountries } from "./country.js";
+import { corridor } from "./forces.js";
 const pct = (n) => Math.round(n * 100) + "%";
 const names = ["Left flank", "Center", "Right flank"];
 export function dispatch(w, prev, cities) {
+  const o = w.operations;
+  if (o?.outcome) return o.outcome + ".";
+  if (w.blocked)
+    return "The supply route is closed. Troops are holding position.";
+  if (o?.actions?.length) return o.actions.at(-1).story + ".";
+  if (o?.landing?.some(Boolean))
+    return (
+      cities[o.landing.findIndex(Boolean)].name +
+      " has naval superiority. Landing parties are moving ashore."
+    );
+  if (o && !o.contact.some(Boolean))
+    return "The armies are moving into position. No divisions have made contact this year.";
   if (!prev)
     return w.year === w.started
       ? "Both sides mobilize over " + w.cause + "."
@@ -66,8 +83,10 @@ export function operations({
   $,
   send,
   back,
+  order,
 }) {
-  let currentTerrain,
+  let v,
+    currentTerrain,
     sample = false,
     field,
     key,
@@ -79,6 +98,7 @@ export function operations({
     at = 0,
     generation = 0,
     follow = true;
+  let inspect;
   function stop() {
     clearInterval(playing);
     playing = null;
@@ -95,6 +115,11 @@ export function operations({
   function select(j, k = chosen) {
     lane = j;
     chosen = k;
+    if (v.side !== k) {
+      v.side = k;
+      v.unit = -1;
+      v.track = false;
+    }
     field.sector(j);
     draw();
   }
@@ -104,6 +129,11 @@ export function operations({
     key = w.started + "-" + w.sides.join("-");
     current = { ...w, year: w.year ?? read().state.year };
     lane = -1;
+    v = { sector: 0, q: 3, side: 0, unit: -1, rate: 1, dest: 0, track: false };
+    const token = v;
+    inspect = inspectRolls(get, () => {
+      if (field && token === v) draw();
+    });
     chosen = 0;
     sample = !!demo;
     rows = demo || [current];
@@ -136,14 +166,42 @@ export function operations({
   }
   function draw() {
     const { state, history, live } = read();
-    const w = rows[at],
+    const raw = rows[at];
+    v.canLive =
+      !sample &&
+      !history &&
+      state.wars.some((f) => f.started + "-" + f.sides.join("-") === key);
+    if (detailed(raw)) {
+      v.inspect = inspect;
+      const data = inspect(raw, v.side);
+      v.units = raw.line.register
+        ? fromRoll(data, v.q)
+        : roster(raw.line, v.side, v.q);
+      v.pending = raw.line.register && !data;
+      if (v.track && !v.pending) {
+        const b = v.units.find((b) => b.id === v.unit);
+        if (b) {
+          v.sector = b.k;
+          lane = b.wing;
+          field.sector(lane);
+        } else v.track = false;
+      }
+      if (v.sector >= raw.line.lines.length) v.sector = 0;
+      if (v.dest >= raw.line.lines.length) v.dest = v.sector;
+    }
+    const w = sectorFrame(raw, v.sector, v.q),
       t = w.theater;
     const cities = w.sides.map((id, k) => ({
       ...(sample ? {} : live.cities[id]),
       ...(sample ? {} : state.cities[id]),
       ...w.impact?.[k],
     }));
+    const towns = cities.map((c) => c.name).join(" × ");
+    const countries = sample ? "" : campaignCountries(state, w).join(" × ");
     const editable =
+      follow &&
+      !playing &&
+      v.q === 3 &&
       !sample &&
       !history &&
       at === rows.length - 1 &&
@@ -155,9 +213,17 @@ export function operations({
       field.sector(lane);
       currentTerrain = t.terrain.join();
     }
+    if (v.track && detailed(raw)) {
+      const b = v.units.find((b) => b.id === v.unit);
+      if (b) w.following = { ...b, side: v.side };
+    }
     field.update(w);
     const view =
-      lane < 0 ? "All fronts" : names[lane] + " · " + t.terrain[lane];
+      lane < 0
+        ? detailed(w)
+          ? "Sector strength"
+          : "All fronts"
+        : names[lane] + " · " + t.terrain[lane];
     const scale = (k) => (k ? "#ff947e" : "#6aceef");
     const orderButtons = editable
       ? "<h3>Orders for " +
@@ -201,6 +267,26 @@ export function operations({
                 ),
               ].join(" · ")
             : branch(t.terrain[lane], m);
+        const o = w.operations;
+        const military = o
+          ? "<p><small>Objective</small>" +
+            o.aims[k] +
+            "<br>" +
+            o.orders[k] +
+            "<br>Fatigue " +
+            pct(o.fatigue[k]) +
+            (o.bombard[k] ? "<br>Bombarding defenses" : "") +
+            (o.landing[k] ? "<br>Landing troops" : "") +
+            (lane >= 0 ? "<br>Entrenched " + pct(o.trenches[k][lane]) : "") +
+            "<br>Depot level " +
+            o.depots[k] +
+            "<br>" +
+            o.delivery[k].toFixed(2) +
+            " food delivered" +
+            "<br>" +
+            o.graves[k].toLocaleString() +
+            " military graves</p>"
+          : "";
         return (
           '<div class="force"><small style="color:' +
           scale(k) +
@@ -217,7 +303,7 @@ export function operations({
           m.doctrine +
           "<br>" +
           lost.toLocaleString() +
-          " lost this year" +
+          (detailed(w) ? " lost through Q" + (v.q + 1) : " lost this year") +
           (lane < 0
             ? ""
             : "<br>" + pct(m.efficiency[lane]) + " combat modifier") +
@@ -245,30 +331,59 @@ export function operations({
             ? c.unhoused.toLocaleString() + " unhoused<br>"
             : "") +
           (c.order === "Flank" ? "Left flank" : c.order) +
-          " order</div>"
+          " order" +
+          military +
+          "</div>"
         );
       })
       .join("");
     panel(
-      (sample ? "Sample" : editable ? "Live" : "Record") + " · Year " + w.year,
+      (sample ? "Sample" : editable ? "Live" : "Record") +
+        " · Year " +
+        w.year +
+        (detailed(raw) ? " · Q" + (v.q + 1) : ""),
       "<h2>" +
-        cities.map((c) => c.name).join(" × ") +
+        towns +
         "</h2><small>" +
+        (countries && countries !== towns ? countries + "<br>" : "") +
         w.cause +
         "</small><p class='dispatch'>" +
-        dispatch(w, rows[at - 1], cities) +
-        '</p><div class="grid">' +
+        (detailed(raw)
+          ? w.blocked
+            ? "Holding position"
+            : "Sector " +
+              (v.sector + 1) +
+              " · " +
+              raw.line.lines[v.sector].tactic.join(" / ")
+          : dispatch(raw, rows[at - 1], cities)) +
+        "</p>" +
+        (detailed(raw) ? "" : journeyLine(w, "military")) +
+        '<div class="grid">' +
         action(playing ? "Pause replay" : "Replay", "op-play") +
         action(sample ? "Exit sample" : "Campaign map", "op-back") +
         '</div><input aria-label="Battle year" id="fieldYear" type="range" min="0" max="' +
         (rows.length - 1) +
         '" value="' +
         at +
-        '"><div class="grid">' +
-        ["All fronts", ...names]
+        '"><div id="commandDesk"></div><div class="grid">' +
+        [detailed(raw) ? "All wings" : "All fronts", ...names]
           .map((s, j) => action(s, "op-lane-" + j))
           .join("") +
-        "</div><h3>" +
+        "</div>" +
+        corridor(
+          w,
+          cities.map((c) => c.name),
+        ) +
+        (editable && state.forces
+          ? '<div class="grid">' +
+            w.sides
+              .map((id, k) =>
+                action("Command " + cities[k].name, "realm-forces-" + id),
+              )
+              .join("") +
+            "</div>"
+          : "") +
+        "<h3>" +
         view +
         '</h3><div class="grid">' +
         districts +
@@ -279,7 +394,7 @@ export function operations({
             "</div>"
           : "") +
         orderButtons +
-        "<p>Select a formation to follow its sector. Drag to pan and scroll to zoom. The gold line follows the front. Dashed lines trace supply routes. Models illustrate annual results.</p>",
+        "<p>Select a formation to follow its sector. Drag to pan and scroll to zoom. The gold line follows the front. Dashed lines trace supply routes. Models illustrate the selected report.</p>",
       "field",
     );
     $("content")
@@ -293,9 +408,63 @@ export function operations({
     slider.onchange = () => {
       stop();
       at = +slider.value;
-      follow = at === rows.length - 1;
+      v.q = 3;
+      follow = false;
       draw();
     };
+    commandDesk(
+      $("commandDesk"),
+      raw,
+      v,
+      cities,
+      state,
+      editable,
+      (key, value) => {
+        const resume = playing && key === "rate";
+        stop();
+        if (key === "live") {
+          v.q = 3;
+          follow = v.canLive;
+          at = rows.length - 1;
+        } else v[key] = value;
+        if (key === "q") follow = false;
+        if (key === "side" || key === "sector") {
+          chosen = v.side;
+          v.unit = -1;
+          v.track = false;
+          v.dest = v.sector;
+          lane = -1;
+          field.sector(-1);
+        }
+        if (key.startsWith("part")) {
+          v.track = true;
+        }
+        if (key === "unit") {
+          v.track = true;
+          v.part0 = v.part1 = v.part2 = 0;
+        }
+        if (resume) play();
+        else draw();
+      },
+      order,
+    );
+  }
+  function play() {
+    follow = false;
+    if (at === rows.length - 1 && (!detailed(rows[at]) || v.q === 3)) {
+      at = 0;
+      v.q = 0;
+    }
+    playing = setInterval(() => {
+      if (detailed(rows[at]) && v.q < 3) v.q++;
+      else if (at < rows.length - 1) {
+        at++;
+        v.q = 0;
+      }
+      if (at === rows.length - 1 && (!detailed(rows[at]) || v.q === 3)) stop();
+      draw();
+    }, 1200 / v.rate);
+    draw();
   }
   function handle(a) {
     if (!field) return;
@@ -307,10 +476,15 @@ export function operations({
     }
     if (a.startsWith("op-lane-")) select(+a.slice(8) - 1);
     if (a.startsWith("op-side-")) {
-      chosen = +a.slice(8);
+      v.side = chosen = +a.slice(8);
+      v.track = false;
+      v.unit = -1;
       draw();
     }
     if (
+      follow &&
+      v.q === 3 &&
+      !playing &&
       !sample &&
       !read().history &&
       at === rows.length - 1 &&
@@ -323,17 +497,7 @@ export function operations({
         draw();
         return;
       }
-      if (at === rows.length - 1) at = 0;
-      follow = false;
-      playing = setInterval(() => {
-        if (at < rows.length - 1) at++;
-        if (at === rows.length - 1) {
-          stop();
-          follow = true;
-        }
-        draw();
-      }, 1900);
-      draw();
+      play();
     }
   }
   function refresh() {

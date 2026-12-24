@@ -1,0 +1,470 @@
+.council {
+  margin-top: 8px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+#drawer:has(.council) {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.council * {
+  min-width: 0;
+}
+.council .route-key {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 9px;
+  margin: 4px 0 12px;
+  padding: 8px 0;
+  border-block: 1px solid #b7d4e522;
+  font-size: 12px;
+}
+.route-key span {
+  white-space: nowrap;
+}
+.council .c-head {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  margin: 6px 0 15px;
+}
+.c-head svg {
+  flex: none;
+  box-shadow: 0 1px 7px #0004;
+  border: 1px solid #fff4;
+  border-radius: 3px;
+}
+.c-head h2 {
+  margin: 0;
+  font-size: 23px;
+  line-height: 1.08;
+}
+.council .c-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.council .c-tabs button {
+  font-size: 13px;
+  padding: 8px 3px;
+}
+.council :is(button.chosen, button.active) {
+  color: #b5fff1;
+  background: #164542;
+  border-color: #52b9a6;
+}
+.council h3 {
+  font-size: 16px;
+  margin: 17px 0 9px;
+}
+.council p {
+  font-size: 13px;
+  color: #c2d4e5;
+  margin: 7px 0 10px;
+}
+.council button {
+  font-size: 13px;
+  line-height: 1.34;
+}
+.council .grid {
+  gap: 5px;
+  margin-block: 7px;
+}
+.council .grid button {
+  padding: 8px 4px;
+}
+.council .grid > div {
+  padding: 9px;
+  background: #142339;
+  border-radius: 6px;
+}
+.council section,
+.council .council-seat {
+  border-left: 2px solid #50b3a3;
+  background: #15283c;
+  padding: 10px 12px;
+  margin-block: 12px;
+}
+.council .council-seat strong {
+  display: block;
+  line-height: 1.3;
+  font-size: 16px;
+}
+.council .meter {
+  gap: 8px;
+}
+.council progress {
+  width: 34%;
+}
+.council .motto {
+  font-family: Georgia, serif;
+  letter-spacing: 0.3px;
+  color: #efd299;
+  font-size: 16px;
+  font-style: italic;
+}
+.council :is(select, .book) {
+  display: block;
+  width: 100%;
+  color: #d8eafa;
+  padding: 10px 8px;
+  background: #172b42;
+  border: 1px solid #36506b;
+  border-radius: 7px;
+  margin: 9px 0;
+  min-height: 40px;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.council .book {
+  text-align: center;
+  color: #95edda;
+  text-decoration: none;
+}
+.council .claim {
+  background: #451d1b;
+  color: #ffca9a;
+  padding: 9px;
+}
+.council .gazette {
+  background: #f2eddc;
+  color: #1c2b34;
+  padding: 16px;
+  border-radius: 3px;
+  font-family: Georgia, serif;
+}
+.council .gazette > span {
+  font-size: 17px;
+  font-weight: bold;
+  letter-spacing: 0.4px;
+  display: block;
+  border-block: 3px double #4e514f;
+  padding: 6px 0;
+  margin-bottom: 7px;
+}
+.council .gazette p {
+  color: #243441;
+  font-size: 17px;
+  line-height: 1.42;
+}
+.council .gazette h3 {
+  font-size: 22px;
+  line-height: 1.13;
+}
+.council .gazette small {
+  color: #645032;
+  font: 700 10px/1.4 system-ui;
+  letter-spacing: 1px;
+}
+.earlier {
+  margin-top: 12px;
+  border-top: 1px solid #948567;
+  padding-top: 7px;
+}
+.earlier small {
+  display: block;
+}
+.council summary {
+  padding-block: 5px;
+}
+.council button:disabled {
+  opacity: 0.55;
+}
+#council {
+  color: #f1d197;
+}
+#hint {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+#hint button {
+  white-space: nowrap;
+}
+.council-launch {
+  width: 100%;
+  color: #efcf90;
+  background: #28261f;
+  border-color: #c49d5866;
+  margin: 3px 0 7px;
+}
+@media (max-width: 850px), (pointer: coarse) {
+  .council .c-tabs button,
+  .council button,
+  .council select {
+    min-height: 44px;
+  }
+  .council select {
+    font-size: 16px;
+  }
+  .council .c-head {
+    margin: 4px 0 10px;
+  }
+  .council .meter {
+    font-size: 12px;
+  }
+}
+
+.council .c-tabs button[data-action^="realm-lands-"] {
+  grid-column: 1/-1;
+}
+.border-story {
+  padding: 12px 14px;
+  border-left: 3px solid #edc381;
+  border-radius: 3px 10px 10px 3px;
+  background: #1b3044;
+  margin: 12px 0;
+}
+.border-story h3,
+.council .border-story h3 {
+  margin: 6px 0;
+  line-height: 1.15;
+}
+.land-key {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+.powers-ui .power-card {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  margin: 3px 0;
+}
+.power-card b {
+  font-size: 15px;
+  color: #ffda98;
+}
+.power-card span {
+  display: block;
+  color: #c9d8e8;
+  line-height: 1.42;
+  font-weight: 400;
+  margin-top: 4px;
+}
+.powers-ui .power-card small {
+  display: block;
+  letter-spacing: 1px;
+  margin: 4px 0;
+  color: #77decc;
+}
+.powers-ui .power-card:disabled {
+  opacity: 0.55;
+}
+.powers-ui :is(select, input) {
+  display: block;
+  width: 100%;
+  border-radius: 9px;
+  background: #112337;
+  color: #e6efff;
+  border: 1px solid #445571;
+  padding: 10px;
+  margin: 8px 0;
+  font-size: 16px;
+  min-height: 44px;
+}
+.powers-ui input {
+  position: sticky;
+  top: 42px;
+  z-index: 2;
+}
+.powers-ui button {
+  min-height: 44px;
+}
+.powers-ui #effect {
+  margin-top: 12px;
+  line-height: 1.48;
+}
+.powers-ui summary {
+  cursor: pointer;
+  padding: 13px 2px;
+  color: #9bdbdf;
+}
+
+#commandDesk {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 8px 0 16px;
+  border-bottom: 1px solid #3e536f;
+  padding-bottom: 14px;
+}
+#commandDesk .grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(55px, 1fr));
+  gap: 5px;
+  align-items: end;
+}
+#commandDesk button {
+  min-height: 44px;
+  padding: 6px 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+#commandDesk label {
+  display: grid;
+  gap: 3px;
+  color: #bdd3e8;
+  font-size: 12px;
+  min-width: 0;
+}
+#commandDesk select {
+  width: 100%;
+  min-width: 0;
+  min-height: 43px;
+  background: #182940;
+  color: #eef6ff;
+  font: inherit;
+  border: 1px solid #40536d;
+  border-radius: 8px;
+  padding: 6px;
+}
+#commandDesk .active {
+  border-color: #56d7bf;
+  color: #8af9df;
+  background: #154047;
+}
+#commandDesk p {
+  margin: 0;
+  line-height: 1.5;
+}
+#commandDesk .ranks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+#commandDesk [data-army="0"] {
+  border-left: 3px solid #6aceef;
+}
+#commandDesk [data-army="1"] {
+  border-left: 3px solid #ff947e;
+}
+
+#commandDesk .advance i {
+  display: block;
+  height: 100%;
+}
+
+.road-report {
+  margin: 12px 0;
+  line-height: 1.5;
+}
+.road-report summary {
+  cursor: pointer;
+  padding: 11px;
+  background: #15253a;
+  border: 1px solid #29405e;
+  border-radius: 10px;
+  color: #99e8d6;
+  font-weight: 650;
+}
+.road-key {
+  display: flex;
+  gap: 9px;
+  flex-wrap: wrap;
+  color: #f9d08f;
+  font-weight: 650;
+  font-size: 12px;
+}
+.road-key span {
+  border-top: 3px solid currentColor;
+  padding: 5px 3px;
+}
+.road-key span:nth-child(2) {
+  color: #f4e8cb;
+  border-top-style: dashed;
+}
+.road-key span:nth-child(3) {
+  color: #8ce6ff;
+  border-top-style: dotted;
+}
+.road-key span:nth-child(4) {
+  color: #ff8066;
+}
+.road-meter {
+  padding: 14px;
+  background: #132b34;
+  border-radius: 10px;
+  border-left: 3px solid #79eac8;
+}
+.road-meter.jam {
+  background: #3e2725;
+  border-color: #ff795d;
+}
+.road-meter strong {
+  float: right;
+}
+.road-meter progress {
+  display: block;
+  width: 100%;
+  accent-color: #64d3b7;
+  margin: 9px 0;
+}
+.road-meter.jam progress {
+  accent-color: #ff8360;
+}
+.road-meter p {
+  margin: 0;
+  color: #d8e5ee;
+}
+.road-row {
+  font-variant-numeric: tabular-nums;
+}
+
+.unit-card {
+  display: block;
+  background: #152739;
+  border: 1px solid #2b465a;
+  border-radius: 10px;
+  font-size: 13px;
+  padding: 11px;
+  color: #d4e5ed;
+  line-height: 1.45;
+}
+.unit-card summary {
+  color: #89e6cc;
+  cursor: pointer;
+  min-height: 26px;
+  padding: 5px 0;
+  font-weight: 650;
+}
+.unit-card p {
+  padding-top: 8px;
+}
+.unit-card .ledger-year {
+  font-size: 12px;
+  border-top: 1px solid #334659;
+  padding: 9px 0;
+  font-variant-numeric: tabular-nums;
+}
+.unit-slots {
+  display: flex;
+  gap: 5px;
+  margin: 10px 0;
+}
+.unit-slots i {
+  height: 13px;
+  flex: 1;
+  border-radius: 3px;
+  background: #2c4057;
+}
+.unit-slots .standing {
+  background: #60c4bb;
+}
+.unit-slots .fallen {
+  background: #eb8d6e;
+}
+.unit-card span {
+  font-size: 12px;
+}
+
+.tag.road-end {
+  background: #092e3d;
+  border: 1px solid #75f4e4;
+  color: #e2fff9;
+}

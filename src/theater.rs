@@ -1,4 +1,4 @@
-use crate::{sim::*, war::Campaign};
+use crate::{sim::*, travel::Journey, war::Campaign};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -33,24 +33,33 @@ fn depth(w: &Campaign, k: usize, j: usize) -> f64 {
     }
 }
 impl Theater {
+    #[cfg(test)]
     pub fn plan(s: &Sim, w: &Campaign) -> Self {
-        let coasts = w.sides.map(|i| s.tiles[s.cities[i].tile].habitat() == 0);
+        let (journey, _) = w.approach(s);
+        Self::along(s, w, journey.as_ref())
+    }
+
+    pub(crate) fn along(s: &Sim, w: &Campaign, journey: Option<&Journey>) -> Self {
         let tiles = w.sides.map(|i| &s.tiles[s.cities[i].tile]);
-        let sea = coasts == [true, true] && w.sides.iter().any(|&i| s.cities[i].tech.contains(&3));
+        let sea = journey.is_some_and(|j| j.sea);
+        let coastal = tiles.iter().all(|t| t.habitat() == 0);
+        let wooded = journey.is_some_and(|j| j.path.iter().any(|&i| s.tiles[i].forest > 0.48));
         let terrain = [
             if sea {
                 "Strait"
-            } else if tiles.iter().any(|t| t.forest > 0.48) {
+            } else if wooded {
                 "Woodland"
             } else {
                 "Open land"
             },
-            if tiles.iter().any(|t| t.river) {
+            if journey.is_none() {
+                "No route"
+            } else if journey.is_some_and(|j| j.river) {
                 "River crossing"
             } else {
                 "Road"
             },
-            if tiles.iter().any(|t| t.habitat() == 2) {
+            if journey.is_some_and(|j| j.mountains) {
                 "Mountain pass"
             } else if tiles.iter().any(|t| t.forest > 0.3) {
                 "Woodland"
@@ -78,9 +87,13 @@ impl Theater {
                 .count()
                 >= 2;
             let equipped = p.reserve[5] > (c.n as f64).sqrt() * 0.008;
-            let air = c.tech.contains(&23) && equipped && p.severity < 0.65;
-            let armor = c.tech.contains(&21) && equipped;
-            let navy = sea && c.tech.contains(&3) && p.infrastructure > 0.18;
+            let air = c.tech.contains(&23) && equipped && s.front.equipped(id) && p.severity < 0.65;
+            let armor = c.tech.contains(&21) && equipped && s.front.equipped(id);
+            let deployment = s.operations(w);
+            let navy = deployment.map_or(
+                (sea || coastal) && c.tech.contains(&3) && p.infrastructure > 0.18,
+                |f| f.naval[k] > 0.,
+            );
             let efficiency = std::array::from_fn(|lane| {
                 let ground = terrain[lane].as_str();
                 let mut factor = match (doctrine.as_str(), lane) {
@@ -99,12 +112,13 @@ impl Theater {
                     "Strait" if navy => 1.22,
                     "Strait" => 0.55,
                     "Mountain pass" if tiles[k].habitat() == 2 => 1.18,
+                    "Mountain pass" if k == 1 => 1.1,
                     "River crossing" if depth(w, k, lane) > 0.5 => 0.86,
                     "Open land" | "Road" if armor => 1.22,
                     "Woodland" if armor => 0.92,
                     _ => 1.,
                 };
-                factor
+                factor * deployment.map_or(1., |f| f.efficiency[k][lane])
             });
             Command {
                 general,
@@ -153,6 +167,14 @@ impl Theater {
 impl Sim {
     pub fn report(&self, w: &Campaign) -> Value {
         let mut val = json!(w);
+        let (journey, blocked) = w.approach(self);
+        val["journey"] = json!(journey);
+        val["blocked"] = json!(blocked);
+        val["operations"] = self.army_report(w);
+        val["line"] = self.chart(w, false);
+        if blocked {
+            val["supply"][0] = json!(0.);
+        }
         val["coalition"] = json!(self.diplomacy.forces.get(&w.sides));
         let field = self
             .fields
@@ -160,7 +182,7 @@ impl Sim {
             .find(|x| x.started == w.started && x.sides == w.sides && x.year == self.year);
         val["theater"] = match field {
             Some(x) => json!(x),
-            None => json!(Theater::plan(self, w)),
+            None => json!(Theater::along(self, w, journey.as_ref())),
         };
         val
     }

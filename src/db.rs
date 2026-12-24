@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS landscape(year INTEGER PRIMARY KEY, data BLOB);
 CREATE TABLE IF NOT EXISTS firsts(label TEXT PRIMARY KEY,year INTEGER);
 CREATE TABLE IF NOT EXISTS impacts(event INTEGER PRIMARY KEY, data TEXT);
 CREATE TABLE IF NOT EXISTS atlas(year INTEGER PRIMARY KEY,people INTEGER,frame TEXT,marked INTEGER);
+CREATE TABLE IF NOT EXISTS musters(start INTEGER,a INTEGER,b INTEGER,year INTEGER,side INTEGER,units BLOB,PRIMARY KEY(start,a,b,side,year));
 CREATE TABLE IF NOT EXISTS battles(start INTEGER,a INTEGER,b INTEGER,year INTEGER,frame TEXT,PRIMARY KEY(start,a,b,year));
 CREATE TABLE IF NOT EXISTS world(id INTEGER PRIMARY KEY, snapshot BLOB);
 CREATE TABLE IF NOT EXISTS chronicle(id INTEGER PRIMARY KEY,year INTEGER,tile INTEGER,nation INTEGER,kind TEXT,story TEXT,x REAL,y REAL,z REAL);
@@ -86,7 +87,61 @@ CREATE INDEX IF NOT EXISTS figure_event ON figures(event);").unwrap();
             (s.diplomacy, s.colonial) =
                 bincode::deserialize(&bytes).expect("Incompatible diplomacy data")
         }
+        if let Some(bytes) = self
+            .0
+            .query_row("SELECT snapshot FROM world WHERE id=7", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .optional()
+            .unwrap()
+        {
+            (s.realms, s.pioneers, s.corridors, s.forces) =
+                bincode::deserialize(&bytes).expect("Incompatible nation records");
+        }
+        if let Some(bytes) = self
+            .0
+            .query_row("SELECT snapshot FROM world WHERE id=8", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .optional()
+            .unwrap()
+        {
+            s.marches = bincode::deserialize(&bytes).expect("Incompatible frontier records");
+        }
+        if let Some(bytes) = self
+            .0
+            .query_row("SELECT snapshot FROM world WHERE id=9", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .optional()
+            .unwrap()
+        {
+            s.front = bincode::deserialize(&bytes).expect("Incompatible front records");
+        }
+        if let Some(bytes) = self
+            .0
+            .query_row("SELECT snapshot FROM world WHERE id=10", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .optional()
+            .unwrap()
+        {
+            s.service = bincode::deserialize(&bytes).expect("Incompatible campaign registers");
+        }
+        if let Some(bytes) = self
+            .0
+            .query_row("SELECT snapshot FROM world WHERE id=11", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .optional()
+            .unwrap()
+        {
+            s.network = bincode::deserialize(&bytes).expect("Incompatible transport census");
+            s.network.rebuild();
+        }
+        s.rebuild_harvest();
         s.prepare();
+        s.refresh_geography();
         s
     }
     pub fn save(&mut self, s: &mut Sim) {
@@ -116,6 +171,31 @@ CREATE INDEX IF NOT EXISTS figure_event ON figures(event);").unwrap();
         tx.execute(
             "INSERT OR REPLACE INTO world VALUES(6,?)",
             [bincode::serialize(&(&s.diplomacy, &s.colonial)).unwrap()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR REPLACE INTO world VALUES(7,?)",
+            [bincode::serialize(&(&s.realms, &s.pioneers, &s.corridors, &s.forces)).unwrap()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR REPLACE INTO world VALUES(8,?)",
+            [bincode::serialize(&s.marches).unwrap()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR REPLACE INTO world VALUES(9,?)",
+            [bincode::serialize(&s.front).unwrap()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR REPLACE INTO world VALUES(10,?)",
+            [bincode::serialize(&s.service).unwrap()],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT OR REPLACE INTO world VALUES(11,?)",
+            [bincode::serialize(&s.network).unwrap()],
         )
         .unwrap();
         for (city, profile) in s.politics.retired.drain(..) {

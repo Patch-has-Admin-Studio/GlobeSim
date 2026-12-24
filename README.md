@@ -10,6 +10,8 @@ Watch 18 small communities grow into cities, invent technology, trade, fight war
 
 <br clear="right">
 
+See the [player guide](docs/PLAYING.md#territory-and-moving-fronts) for rural expansion, resource disputes, intervention previews, orders and quarterly battle replays. Use the [transport map](docs/PLAYING.md#roads-and-transport) to follow goods and reinforcements through towns, ports and contested crossings.
+
 ## Start playing with Docker
 
 1. Install and start [Docker Desktop](https://docs.docker.com/get-started/get-docker/) with Linux containers, or use Docker Engine with the Compose plugin on Linux. Use Docker Compose v2 or newer and a browser with WebGL 2.
@@ -36,7 +38,10 @@ With a Rust toolchain and a C compiler installed, open a terminal in the project
 | To explore | Open |
 | --- | --- |
 | A settlement up close | **Settlements → Arana → Visit ground**. Drag to pan, click a building and use **◎** to return to orbit. |
+| A country and its capital | Look for a star on the map. Open **Arana** to see its allegiance to **Alderia**. A provincial town links to its capital. |
+| A government's decisions | Select a town and open [**Council → State**](docs/PLAYING.md#running-a-country) to inspect taxes and loyalty. Switch to **Economy** for trade routes, **Military** for divisions, **Explore** for expeditions, **Heritage** for artifacts or **Gazette** for recent stories. |
 | The work behind a town | **Settlements → Supply chains** or **Daily life**. Output starts after the first production cycle. |
+| Border diplomacy | **Diplomacy → Explore sample → Relations**. Select **Erdaina** and use **Trace** next to **Doredor** to see mountain travel and three border crossings. |
 | A recorded war | **Wars → Watch sample battle**. Pick a front or replay the campaign. |
 | A future world | **Diplomacy → Explore sample → Colonies**. Compare allegiance, trade and conflict. |
 | A family's history | **Following → Arana and the sea**. Jump between chapters to see a flood and its aftermath. |
@@ -44,7 +49,9 @@ With a Rust toolchain and a C compiler installed, open a terminal in the project
 
 At **1×**, each year takes about 5 minutes 46 seconds. A week covers 1,750 years. Use **10×** or **50×** to watch changes sooner. Sample views are read-only. The live clock keeps its existing speed while you explore them.
 
-[Full player guide](docs/PLAYING.md) · [Diplomatic network](docs/images/diplomacy.png) · [Colony map](docs/images/colonies.png) · [Phone layout](docs/images/phone.png)
+[National economy](docs/images/council.png) | [Capital skyline](docs/images/skyline.png) | [Mobile battlefield](docs/images/mobile-command.png)
+
+[Full player guide](docs/PLAYING.md) · [Capital and country](docs/images/capital.png) · [Mountain route](docs/images/mountain-route.png) · [Diplomatic network](docs/images/diplomacy.png) · [Colony map](docs/images/colonies.png) · [Phone layout](docs/images/phone.png)
 
 ## Stop, resume and save
 

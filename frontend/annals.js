@@ -1,4 +1,5 @@
 import { profile } from "./court.js";
+import { countryName, settlementLabel } from "./country.js";
 
 export function unpack(row) {
   const n = row[0] + (row[1] << 8);
@@ -33,7 +34,7 @@ export function compare(a, b, tile) {
       people: c?.n || 0,
       homes: c?.buildings?.[0] || 0,
       advances: c?.advances || 0,
-      realm: c ? s.cities[c.nation]?.name || "Independent" : "Uninhabited",
+      realm: c ? countryName(s, c.nation) : "Uninhabited",
       leader: c?.leader,
       creed: c?.creed,
     };
@@ -156,12 +157,14 @@ export function annals({
            if (p.kind === "person")
              status = live.tier ? "Population grouped" : "Individual record";
          }
-         return `<div class="pinrow">${row(escape(p.kind) + " · " + status, escape(p.name), "doc-open-" + i)}${action("Remove", "doc-drop-" + i)}</div>`;
+         const title =
+           p.kind === "nation" && c ? countryName(live, p.city) : p.name;
+         return `<div class="pinrow">${row(escape(p.kind) + " · " + status, escape(title), "doc-open-" + i)}${action("Remove", "doc-drop-" + i)}</div>`;
        })
        .join("") ||
      "<p>Open a settlement, a ruler or a resident and choose Follow. This list stays on this browser.</p>"
    }
-   <h3>Choose a settlement</h3><select id="subject" aria-label="Settlement">${live.cities.map((c, i) => `<option value="${i}">${c.name} · ${c.stage}</option>`).join("")}</select>
+   <h3>Choose a settlement</h3><select id="subject" aria-label="Settlement">${live.cities.map((c, i) => `<option value="${i}">${settlementLabel(live, c)} · ${c.stage}</option>`).join("")}</select>
    ${pair(action("City film", "doc-choice"), action("Ruling family", "doc-family"))}
    ${action("Full timeline", "past")}`,
       "annals",
@@ -262,11 +265,11 @@ export function annals({
     return dossier({ kind: "house", city, id, name: "House " + id });
   }
   function cityFilm(city, nation = false) {
-    const c = read().live.cities[city];
+    const { live } = read();
     return begin({
       kind: nation ? "nation" : "city",
       city,
-      name: c.name + (nation ? " · Nation" : ""),
+      name: nation ? countryName(live, city) : live.cities[city].name,
     });
   }
   async function begin(s, example = false, unread = false) {
@@ -470,7 +473,8 @@ export function annals({
     }
     if (cmd === "open") {
       const s = pins[arg];
-      return ["city", "nation"].includes(s.kind) ? begin(s) : dossier(s);
+      if (s.kind === "nation") return cityFilm(s.city, true);
+      return s.kind === "city" ? begin(s) : dossier(s);
     }
     if (cmd === "pin") {
       toggle(subject);

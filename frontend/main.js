@@ -1,3 +1,18 @@
+import {
+  fitRegion,
+  DETAIL_LIMIT,
+  UNIT,
+  clampPan,
+  clearTerrain,
+} from "./region.js";
+import { shoreRotation } from "./bearing.js";
+import {
+  campaignCountries,
+  capitalIndex,
+  countryName,
+  isCapital,
+  settlementLabel,
+} from "./country.js";
 import { loadMesh, touchZoom } from "./mesh.js";
 import { embassy } from "./diplomacy.js";
 import { colonial } from "./colonial.js";
@@ -12,7 +27,22 @@ import { cloudDeck, reflections } from "./sky.js";
 import * as T from "./vendor/three.module.js";
 import { terrain, atmosphere, radius } from "./terrain.js";
 import { city } from "./city.js";
+import { frontBrief, remembrance } from "./front.js";
 import { campaignMap } from "./strategy.js";
+import { miracles } from "./powers.js";
+import { district } from "./marches.js";
+import { council } from "./council.js";
+import { transport } from "./links.js";
+import { journeyLine } from "./journey.js";
+import {
+  transportMap,
+  alignment,
+  roadGuide,
+  roadSummary,
+  roadDetail,
+  routeDetail,
+  graph,
+} from "./transport.js";
 import { territory } from "./territory.js";
 const $ = (s) => document.querySelector("#" + s),
   get = async (path) => {
@@ -88,12 +118,8 @@ function homeDistance() {
     1.065 / Math.sin(Math.atan(Math.tan(Math.PI / 9) * camera.aspect)) - 1,
   );
 }
-onresize = () => {
-  const orbit = goal === homeDistance();
-  fit();
-  if (orbit) goal = homeDistance();
-};
 let [world, state] = await Promise.all([loadMesh(), get("state")]);
+fit();
 let live = state,
   liveWorld = world;
 function surface(next) {
@@ -123,6 +149,11 @@ let target = point(start),
   goal = distance,
   showNames = true,
   showRoutes = true;
+onresize = () => {
+  const orbit = goal === homeDistance();
+  fit();
+  if (orbit) goal = homeDistance();
+};
 let azimuth = 0,
   touring = null;
 const orientation = new T.Quaternion(),
@@ -139,25 +170,44 @@ function dispose(obj) {
   });
 }
 let focusCapital = null;
-let labelKey = "",
+let labelBoxes = [],
+  labelKey = "",
   markers = [];
 function redraw() {
   labelKey = "";
   markers = [];
   $("labels").replaceChildren();
-  const capitals = new Set(
-    state.diplomacy?.nations.map((n) => state.cities[n.capital]?.tile),
-  );
-  for (const c of state.cities
+  for (const { c, capital } of state.cities
     .filter((c) => c.n)
-    .sort(
-      (a, b) =>
-        Number(capitals.has(b.tile)) - Number(capitals.has(a.tile)) ||
-        b.n - a.n,
-    )) {
+    .map((c) => ({ c, capital: isCapital(state, c) }))
+    .sort((a, b) => Number(b.capital) - Number(a.capital) || b.c.n - a.c.n)) {
+    const country = countryName(state, c.nation);
+    const subtitle = capital && country !== c.name;
     const btn = document.createElement("button");
-    btn.className = "tag";
-    btn.textContent = c.name;
+    btn.className = capital ? "tag capital" : "tag";
+    const townName = document.createElement("span");
+    townName.textContent = c.name;
+    btn.append(townName);
+    if (subtitle) {
+      const label = document.createElement("span");
+      label.className = "tag-country";
+      label.textContent = country;
+      btn.append(label);
+    }
+    btn.title =
+      country === c.name
+        ? c.name + (capital ? " · Capital" : "")
+        : c.name + (capital ? " · Capital of " : " · ") + country;
+    btn.setAttribute("aria-label", btn.title);
+    // Bound label boxes without doing layout reads on every camera frame.
+    const width = Math.min(
+      144,
+      Math.max(
+        c.name.length * 8 + (capital ? 36 : 22),
+        subtitle ? country.length * 7 + 22 : 0,
+      ),
+    );
+    btn.style.maxWidth = width + "px";
     btn.dataset.id = c.tile;
     btn.onclick = () =>
       mode === "brush"
@@ -170,11 +220,63 @@ function redraw() {
       btn,
       p: point(c.tile),
       h: height(c.tile),
-      capital: capitals.has(c.tile),
+      capital,
+      half: width / 2,
+      height: subtitle ? 48 : mobile ? 40 : 34,
     });
     $("labels").append(btn);
   }
-  territory(state, world, view, theme);
+  paintTerritory();
+}
+const highways = transportMap();
+let roadFocus = null;
+function showWay(road, fly = true) {
+  roadFocus = road;
+  const { a, b, trip, type } = road ?? {};
+  const path = road
+    ? trip
+      ? graph(state)?.trips.find(
+          (r) => r.a === a && r.b === b && (r.type ?? 0) === (type ?? 0),
+        )?.journey?.path
+      : [a, b]
+    : null;
+  if (road) road.path = path;
+  if (fly) labelKey = "";
+  if (fly && path?.length) {
+    selected = null;
+    dispose(town);
+    town = null;
+    pan.setScalar(0);
+    const start = point(path[0]),
+      end = point(path.at(-1));
+    target = start.clone().lerp(end, 0.5).normalize();
+    normal.copy(target);
+    goal = Math.min(
+      1.4,
+      Math.max(0.057, start.distanceTo(end) * (mobile ? 3.8 : 2.6)),
+    );
+  }
+  panel(
+    road
+      ? trip
+        ? "Journey"
+        : "Traffic census · " + state.year
+      : "Network · " + state.year,
+    road
+      ? trip
+        ? routeDetail(state, a, b, type)
+        : roadDetail(state, a, b)
+      : roadGuide(state),
+    "roads",
+  );
+  if (fly) $("drawer").scrollTop = 0;
+}
+let tracingRoute = false;
+function paintTerritory() {
+  const k = tracingRoute || theme === "Transport" ? "Political" : theme;
+  view.layer.value =
+    k === "Political" ? 0 : k === "Climate" ? 2 : k === "Terrain" ? 3 : 1;
+  territory(state, world, view, k);
 }
 let lastDraw = 0;
 function animate(time) {
@@ -182,6 +284,11 @@ function animate(time) {
   if (document.hidden || (mobile && time - lastDraw < 32)) return;
   const elapsed = Math.min(0.1, Math.max(0, (time - lastDraw) / 1000));
   lastDraw = time;
+  const trace = mode === "diplomacy" && diplomats.tracing();
+  if (trace !== tracingRoute) {
+    tracingRoute = trace;
+    paintTerritory();
+  }
   if (mode === "colonial" && $("col-map")) return;
   if (mode === "diplomacy" && diplomats.network())
     return diplomats.draw(state, point, camera, normal, distance);
@@ -198,8 +305,19 @@ function animate(time) {
       : distance * Math.exp(T.MathUtils.clamp(scale * speed, -1.35, 1.35));
   normal.lerp(target, speed).normalize();
   if (normal.distanceToSquared(target) < 1e-16) normal.copy(target);
-  const close = distance < 0.006 && town && normal.dot(target) > 0.99999999;
+  const focused =
+    town &&
+    selected !== null &&
+    town.userData.tile === selected &&
+    normal.dot(target) > 0.99999999 &&
+    target.distanceToSquared(point(selected)) < 1e-12;
+  const close = distance < DETAIL_LIMIT && focused;
   orientation.setFromUnitVectors(axis, normal);
+  if (close)
+    orientation.slerp(
+      town.quaternion,
+      1 - T.MathUtils.smoothstep(distance, 0.001, 0.0038),
+    );
   const pitch = close
     ? Math.max(0, Math.min(1, (0.002 - distance) * 850)) *
       (mode === "tour" ? 0.72 : 0.995)
@@ -208,7 +326,7 @@ function animate(time) {
     .copy(normal)
     .multiplyScalar(
       1 +
-        (selected === null
+        (selected === null || tracingRoute
           ? 0
           : (height(selected) - 1 + 0.000015) * Math.max(0, 1 - distance * 4)),
     );
@@ -216,7 +334,7 @@ function animate(time) {
     const day = town.userData.day,
       r = day.list[day.follow];
     if (r?.pos) {
-      pan.set(r.pos.x, 0.46, r.pos.z).multiplyScalar(0.000004);
+      pan.set(r.pos.x, 0.46, r.pos.z).multiplyScalar(UNIT);
       const el = $("street-clock");
       if (el) {
         const minutes = Math.floor(day.hour * 60);
@@ -229,14 +347,23 @@ function animate(time) {
       }
     }
   }
-  if (close) center.add(pan.clone().applyQuaternion(orientation));
-  if (close && town.userData.lift)
-    center.addScaledVector(normal, town.userData.lift);
-  const yaw = close ? azimuth : 0;
+  const panWeight = close
+    ? 1 - T.MathUtils.smoothstep(distance, 0.002, DETAIL_LIMIT)
+    : 0;
+  if (close)
+    center.addScaledVector(
+      pan.clone().applyQuaternion(town.quaternion),
+      panWeight,
+    );
+  const yaw = close
+    ? azimuth * (1 - T.MathUtils.smoothstep(distance, 0.001, 0.0038))
+    : 0;
   offset
     .set(0, Math.cos(pitch), Math.sin(pitch))
     .applyAxisAngle(axis, yaw)
     .applyQuaternion(orientation);
+  if (close && town.userData.floor)
+    clearTerrain(town, center, normal, pan, panWeight, offset, distance);
   camera.position.copy(center).addScaledVector(offset, distance);
   camera.up
     .set(0, Math.sin(pitch), -Math.cos(pitch))
@@ -244,7 +371,10 @@ function animate(time) {
     .applyQuaternion(orientation);
   camera.lookAt(center);
   if (
-    (mode === "brush" ||
+    (mode === "region" ||
+      mode === "roads" ||
+      mode === "council" ||
+      mode === "brush" ||
       mode === "diplomacy" ||
       mode === "annals" ||
       (close && ["tour", "follow", "ward", "site"].includes(mode))) &&
@@ -277,7 +407,7 @@ function animate(time) {
   camera.near = inspect
     ? Math.max(
         distance * 0.003,
-        distance - Math.max(2.12, 1.15 + touring.height * 0.46) * 0.000004,
+        distance - Math.max(2.12, 1.15 + touring.height * 0.46) * UNIT,
       )
     : distance * 0.003;
   camera.updateProjectionMatrix();
@@ -317,11 +447,8 @@ function animate(time) {
   view.zoom.value = distance;
   view.year.value = state.year;
   clouds.visible = weather && distance > 0.129;
-  if (town) {
-    town.visible = !!close;
-    const blend = T.MathUtils.smoothstep(distance, 0.0013, 0.006);
-    town.scale.setScalar(0.000004 * (1 - blend * 0.78));
-  }
+  if (town) town.visible = !!close;
+  fitRegion(planet, camera, focused ? town : null, distance);
   scene.fog = close
     ? new T.FogExp2(
         lightMode === 2 ? 0x0e1830 : lightMode === 1 ? 0xcf927a : 0xb3c8d1,
@@ -329,7 +456,7 @@ function animate(time) {
       )
     : null;
   halo.visible = distance > 0.1;
-  view.political.value = showRoutes;
+  view.political.value = showRoutes || tracingRoute;
   const key = [
     showNames,
     focusCapital,
@@ -343,22 +470,30 @@ function animate(time) {
   ].join("/");
   if (key !== labelKey) {
     labelKey = key;
-    const occupied = [],
+    const occupied = (labelBoxes = []),
       pos = new V();
     const horizon = 1 / (1 + distance) + Math.min(0.018, distance * 0.25);
     const focusMarker =
       mode === "diplomacy"
         ? markers.find((m) => +m.btn.dataset.id === focusCapital)
         : null;
+    const ends =
+      mode === "roads" && roadFocus?.path?.length
+        ? [roadFocus.path[0], roadFocus.path.at(-1)]
+        : [];
+    const endpoint = (m) => ends.includes(+m.btn.dataset.id);
     const ordered = focusMarker
       ? [focusMarker, ...markers.filter((m) => m !== focusMarker)]
-      : markers;
+      : ends.length
+        ? [...markers.filter(endpoint), ...markers.filter((m) => !endpoint(m))]
+        : markers;
     const legend =
       mode === "diplomacy"
         ? document.querySelector(".dip-key")?.getBoundingClientRect()
         : null;
-    for (const { btn, p, h, capital } of ordered) {
-      btn.classList.toggle("capital", btn === focusMarker?.btn);
+    for (const { btn, p, h, capital, half, height } of ordered) {
+      btn.classList.toggle("focus-capital", btn === focusMarker?.btn);
+      btn.classList.toggle("road-end", ends.includes(+btn.dataset.id));
       let visible = false;
       if (
         showNames &&
@@ -371,21 +506,24 @@ function animate(time) {
           const x = ((pos.x + 1) * innerWidth) / 2,
             y = ((1 - pos.y) * innerHeight) / 2 - 6;
           if (
+            x >= half + 2 &&
+            x <= innerWidth - half - 2 &&
             !(
               legend &&
-              x >= legend.left - 40 &&
-              x <= legend.right + 40 &&
+              x >= legend.left - half &&
+              x <= legend.right + half &&
               y >= legend.top - 10 &&
-              y <= legend.bottom + 34
+              y <= legend.bottom + height
             ) &&
             !occupied.some(
-              ([u, v]) =>
-                Math.abs(u - x) < (mobile ? 96 : 82) &&
-                Math.abs(v - y) < (mobile ? 43 : 33),
+              ([u, v, radius, above]) =>
+                Math.abs(u - x) < half + radius + 6 &&
+                y > v - above &&
+                y < v + height,
             )
           ) {
             visible = true;
-            occupied.push([x, y]);
+            occupied.push([x, y, half, height]);
             btn.style.left = Math.round(x) + "px";
             btn.style.top = Math.round(y) + "px";
           }
@@ -402,7 +540,50 @@ function animate(time) {
   );
   reflectWater(scene, renderer, camera, town, time / 1000, planet);
   renderer.render(scene, camera);
-  if ((showRoutes && paths) || theme === "Space" || lightMode === 2)
+  const showPower = mode === "powers" && divine.active();
+  const roadway =
+    state.network && (paths || mode === "council")
+      ? highways.frame(
+          state,
+          world,
+          camera,
+          normal,
+          distance,
+          mode === "roads" ? roadFocus?.path : null,
+          mobile,
+          labelBoxes,
+        )
+      : null;
+  const network =
+    (showPower || mode === "council") && distance > 0.013 && state.realms;
+  if (network) {
+    const overlay = $("tactics"),
+      ctx = overlay.getContext("2d");
+    if (overlay.width !== innerWidth || overlay.height !== innerHeight) {
+      overlay.width = innerWidth;
+      overlay.height = innerHeight;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    const cache = new Map(),
+      horizon = 1 / (1 + distance);
+    const project = (tile) => {
+      if (cache.has(tile)) return cache.get(tile);
+      const pos = point(tile);
+      let screen = null;
+      if (pos.dot(normal) > horizon) {
+        pos.multiplyScalar(height(tile)).project(camera);
+        screen = {
+          x: ((pos.x + 1) * innerWidth) / 2,
+          y: ((1 - pos.y) * innerHeight) / 2,
+        };
+      }
+      cache.set(tile, screen);
+      return screen;
+    };
+    if (showPower) divine.draw(ctx, project);
+    else transport(ctx, state, office.current(), project, time, roadway);
+  } else if ((showRoutes && paths) || theme === "Space" || lightMode === 2)
     campaignMap(
       $("tactics"),
       state,
@@ -417,12 +598,13 @@ function animate(time) {
       theme,
       lightMode === 2,
       frame === null ? null : recorded,
+      roadway,
     );
   if (mode === "diplomacy")
     diplomats.draw(state, point, camera, normal, distance);
   if (mode === "brush") editor.draw(camera, normal, distance);
   $("tactics").hidden =
-    (!showRoutes || !paths) && theme !== "Space" && lightMode !== 2;
+    !network && (!showRoutes || !paths) && theme !== "Space" && lightMode !== 2;
 }
 const canvas = $("sky");
 let drag;
@@ -485,13 +667,18 @@ canvas.onpointermove = (e) => {
     dy = e.clientY - drag[1];
   drag = [e.clientX, e.clientY, drag[2] + Math.abs(dx) + Math.abs(dy)];
   if (lab.view || ops.view) return (lab.view || ops.view).pan(dx, dy);
-  if (distance < 0.006 && town) {
+  if (town?.visible) {
     pan.add(
       new V(-dx, 0, -dy)
-        .applyAxisAngle(axis, azimuth)
+        .applyAxisAngle(
+          axis,
+          azimuth * (1 - T.MathUtils.smoothstep(distance, 0.001, 0.0038)),
+        )
+        .applyQuaternion(orientation)
+        .applyQuaternion(town.quaternion.clone().invert())
         .multiplyScalar(distance / innerHeight),
     );
-    pan.clampLength(0, 0.0007);
+    clampPan(pan, town.userData.region);
     return;
   }
   const k = (distance * 0.85) / innerHeight;
@@ -548,6 +735,19 @@ canvas.onpointerup = (e) => {
     return;
   }
   if (drag && drag[2] < 5) {
+    if (
+      paths &&
+      !town?.visible &&
+      ["Transport", "Trade"].includes(theme) &&
+      mode !== "council" &&
+      mode !== "powers"
+    ) {
+      const hit = highways.pick(e.clientX, e.clientY);
+      if (hit) {
+        drag = null;
+        return showWay({ a: hit[0], b: hit[1] }, false);
+      }
+    }
     const ray = new T.Raycaster();
     ray.setFromCamera(
       {
@@ -594,6 +794,7 @@ $("home").onclick = () => {
 $("layers").onclick = () => $("theme").click();
 $("names").onclick = () => (showNames = !showNames);
 function panel(title, html, key) {
+  if (key !== "council" && mode === "council") office.close();
   if (key !== "diplomacy" && mode === "diplomacy") diplomats.close();
   if (key !== "colonial" && mode === "colonial") colonies.close();
   if (key !== "brush" && mode === "brush") editor.close();
@@ -612,6 +813,7 @@ function panel(title, html, key) {
     "<small>GlobeSim &nbsp; / &nbsp; " + title + "</small>" + html;
 }
 function hide() {
+  if (mode === "council") office.close();
   diplomats.close();
   colonies.close();
   editor.close();
@@ -658,6 +860,7 @@ const row = (label, txt, code) =>
   txt +
   "</button>";
 async function select(id, fly) {
+  const openedFrom = mode;
   const powers = mode === "powers";
   if (mode === "annals") films.close();
   selected = id;
@@ -668,7 +871,7 @@ async function select(id, fly) {
   if (normal.dot(target) < -0.8) normal.copy(target);
   if (fly) goal = 0.092;
   await refreshDetail();
-  if (selected !== id || !detail) return;
+  if (selected !== id || !detail || mode !== openedFrom) return;
   if (powers) god();
   else inspectRegion();
 }
@@ -681,6 +884,7 @@ async function refreshDetail() {
   if (historyMode) {
     const [, lat, , h, rain, forest, river, ore, wild] = world.points[id];
     d.tile = {
+      p: world.points[id].slice(0, 3),
       h,
       rain: rain / 100,
       forest: forest / 100,
@@ -710,14 +914,77 @@ async function refreshDetail() {
       : null;
   }
   if (id !== selected) return;
+  const resident = inhabited(id),
+    cityIndex = state.cities.indexOf(resident);
+  const industry = state.corridors?.towns?.[cityIndex];
+  const infrastructure =
+    state.corridors?.links?.filter(
+      (l) => (l.a === cityIndex || l.b === cityIndex) && !l.damaged,
+    ) ?? [];
+  d.realm =
+    state.realms?.countries?.find((n) => n.id === resident?.nation) ?? null;
+  d.isCapital = !!resident && isCapital(state, resident);
+  d.influences = [];
+  if (resident) {
+    const known = new Set([resident.lineage]);
+    const consider = (c) => {
+      if (
+        c?.n &&
+        c.lineage != null &&
+        !known.has(c.lineage) &&
+        d.influences.length < 3
+      ) {
+        known.add(c.lineage);
+        d.influences.push(c);
+      }
+    };
+    for (const r of state.routes) {
+      if (["War", "Blockade", "Sanctions"].includes(r.status)) continue;
+      if (r.a === cityIndex) consider(state.cities[r.b]);
+      if (r.b === cityIndex) consider(state.cities[r.a]);
+    }
+    for (const c of state.cities) if (c.nation === resident.nation) consider(c);
+  }
+  d.ruin = resident
+    ? null
+    : state.cities.findLast((c) => c.tile === id && !c.n);
+  d.year = state.year;
+  d.port = !!industry?.port;
+  d.power = industry?.power ?? 0;
+  d.road = infrastructure.some((l) => l.road);
+  d.rail = infrastructure.some((l) => l.rail);
+  const rotation = shoreRotation(world, id, d.zone === "Coast");
+  const inverse = rotation.clone().invert();
+  d.exits = [];
+  for (const e of graph(state)?.byTile.get(id) ?? []) {
+    const other = e[0] === id ? e[1] : e[0];
+    if (e[7] >= 4 || world.points[other][3] <= 0) continue;
+    const rail = !!(e[2] & 4),
+      road = !!(e[2] & 1);
+    d.rail ||= rail;
+    d.road ||= road;
+    const points = alignment(world, id, other, rail);
+    const dir = points[3].clone().sub(points[0]).applyQuaternion(inverse);
+    const scale = Math.max(Math.abs(dir.x), Math.abs(dir.z));
+    if (scale > 0)
+      d.exits.push({
+        x: dir.x / scale,
+        z: dir.z / scale,
+        rail,
+        road,
+        bridge: e[7] === 3,
+        other,
+      });
+  }
   detail = d;
   dispose(town);
   town = city(
     detail,
     inhabited(id),
     point(id).multiplyScalar(height(id) + 0.000015),
-    new T.Quaternion().setFromUnitVectors(axis, point(id)),
+    rotation,
   );
+  town.userData.tile = id;
   town.visible = false;
   scene.add(town);
 }
@@ -726,18 +993,31 @@ function inspectRegion() {
     d = detail,
     t = d.tile,
     u = d.city;
+  const capital = c && state.cities[capitalIndex(state, c.nation)];
+  const seat = !capital
+    ? ""
+    : capital === c
+      ? '<span class="capital-badge">★ Capital</span>'
+      : `<button class="capital-link" data-action="go${capital.tile}">★ Capital · ${capital.name} ↗</button>`;
+  const entry =
+    c && state.realms
+      ? `<button class="council-launch" data-action="realm-nation-${state.cities.indexOf(c)}">${countryName(state, c.nation)} · Open council ↗</button>`
+      : d.ruin
+        ? `<p>Ruins of ${d.ruin.name} · Founded in ${d.ruin.founded}</p>`
+        : "";
+  const heading =
+    `<div class="place-heading"><h2>${c?.name ?? d.zone}${historyMode ? " · " + state.year : ""}</h2>${seat}</div>` +
+    entry +
+    (!c ? district(state, selected) : "") +
+    roadSummary(state, selected, c && u?.district.level > 0 && d.exits.length);
   if (historyMode) {
     panel(
       "Historical atlas",
-      "<h2>" +
-        (c?.name ?? d.zone) +
-        " · " +
-        state.year +
-        "</h2>" +
+      heading +
         (c
           ? grid([
               ["People", fmt(c.n)],
-              ["Nation", state.cities[c.nation].name],
+              ["Country", countryName(state, c.nation)],
               ["Discoveries", c.advances],
               ["Trust", percent(c.trust)],
             ]) +
@@ -757,7 +1037,7 @@ function inspectRegion() {
   }
   panel(
     "Region " + selected,
-    `<h2>${c?.name ?? d.zone}</h2>
+    `${heading}
 <div class="grid">${action("Visit ground", "visit")}${action("Divine powers", "god")}</div>
 <p>${d.zone} · ${Math.round(t.h)} m · ${Math.round(d.temp)} °C ${t.river ? " · River" : ""}</p>
 ${
@@ -766,7 +1046,7 @@ ${
         ["Population", fmt(c.n)],
         ["Society", c.stage],
         ["Founded", "Year " + u.founded],
-        ["Allegiance", state.cities[c.nation].name],
+        ["Allegiance", countryName(state, c.nation)],
         ["Food supply", Math.round(u.food * 100) + "%"],
         ["Deaths", fmt(u.losses)],
       ]) +
@@ -783,133 +1063,23 @@ ${grid(["Food", "Timber", "Ore", "Salt", "Luxuries"].map((k, i) => [k, Math.roun
   );
 }
 function god() {
-  if (historyMode) return notify("Return to live to use divine powers");
-  const c = inhabited(selected);
-  const groups = {
-    "Create & reshape": [
-      "Raise",
-      "Lower",
-      "River",
-      "Ore",
-      "Forest",
-      "Wildlife",
-      "People",
-      "Beacon",
-    ],
-    "Society & knowledge": [
-      "Eureka",
-      "Prophet",
-      "Evolution",
-      "Coastal traits",
-      "Plains traits",
-      "Alpine traits",
-      "Sanctuary",
-      "Open science",
-      "Seal research",
-      "Retrain workers",
-      "Resupply",
-    ],
-    "War & diplomacy": [
-      "Ceasefire",
-      "Conflict",
-      "Blockade",
-      "Rebellion",
-      "Rival claim",
-    ],
-    "Land & life": [
-      "Island",
-      "Continent",
-      "Lake",
-      "Wild herds",
-      "Sanctuary forest",
-      "Reveal iron",
-    ],
-    "Faith & politics": [
-      "Rival house",
-      "Expose plot",
-      "Back reform",
-      "Amnesty",
-      "Vision",
-      "Miracle",
-      "Sacred site",
-      "Relic",
-      "Unify",
-      "Election",
-      "Crown heir",
-    ],
-    "Relief & commerce": [
-      "Free trade",
-      "Transit network",
-      "Nature reserve",
-      "Rewild",
-      "Bless harvest",
-      "Open markets",
-      "Reconstruction",
-      "Restore ruins",
-      "Guide migration",
-      "Protect",
-    ],
-    "Military support": [
-      "Fortify",
-      "Flank",
-      "Right flank",
-      "Reinforce center",
-      "Balanced",
-      "Retreat",
-      "Rally",
-      "Sabotage bridge",
-    ],
-    Catastrophes: [
-      "Meteor",
-      "Volcano",
-      "Earthquake",
-      "Tsunami",
-      "Drought",
-      "Hurricane",
-      "Tornado",
-      "Flood",
-      "Blight",
-      "Plague",
-    ],
-  };
-  panel(
-    "Intervention",
-    "<h2>Divine powers</h2><p>" +
-      (selected === null
-        ? "Select a region on the globe."
-        : (c?.name ?? "Region " + selected) +
-          " · Changes are permanent and recorded.") +
-      "</p>" +
-      '<button class="primary" data-action="brush">Terrain studio · Preview a brush</button>' +
-      (c
-        ? `<h3>Direct an intervention</h3>
-       <select aria-label="Target settlement" id="counterparty">${state.cities.map((t, i) => (t.n && t !== c ? `<option value="${i}">${t.name} · ${fmt(t.n)}</option>` : "")).join("")}</select>
-       <div class="grid">${action("Send relief", "relief")}${action("Start war", "target-war")}</div>
-       <p>Relief transfers a quarter of ${c.name}’s food and timber reserves. War requires a foreign target free of active combat.</p>`
-        : "") +
-      Object.entries(groups)
-        .map(
-          ([title, commands]) =>
-            "<h3>" +
-            title +
-            '</h3><div class="grid">' +
-            commands.map((x) => action(x, "cmd" + x)).join("") +
-            "</div>",
-        )
-        .join("") +
-      "<p>Sanctuary grants food and peace for 50 years. A blockade cuts trade for 30 years. Rival claims raise tension with a neighbor.</p>",
-    "powers",
-  );
+  return divine.menu();
 }
 $("powers").onclick = () => (mode === "powers" ? hide() : god());
 $("places").onclick = () =>
   panel(
     "Atlas",
-    "<h2>Settlements</h2>" +
+    "<h2>Settlements</h2><p>★ marks each country's capital.</p>" +
       state.cities
         .filter((c) => c.n)
         .sort((a, b) => b.n - a.n)
-        .map((c) => row(c.stage + " · " + fmt(c.n), c.name, "go" + c.tile))
+        .map((c) =>
+          row(
+            c.stage + " · " + fmt(c.n),
+            settlementLabel(state, c),
+            "go" + c.tile,
+          ),
+        )
         .join(""),
     "places",
   );
@@ -935,7 +1105,11 @@ async function history(filter = "", before = "") {
   panel(
     "History",
     "<h2>" +
-      (away ? "While you were away" : "Chronicle") +
+      (away
+        ? "While you were away"
+        : filter.startsWith("nation=")
+          ? countryName(state, +filter.slice(7)) + " · Chronicle"
+          : "Chronicle") +
       "</h2>" +
       action(
         away ? "Watch highlights" : "Documentaries & following",
@@ -979,8 +1153,21 @@ $("rates").onclick = (e) => {
   if (e.target.dataset.rate) send(e.target.dataset.rate);
 };
 $("content").onclick = (e) => {
-  const a = e.target.closest("button")?.dataset.action;
+  const sender = e.target.closest("button");
+  if (sender?.hasAttribute("data-act")) return office.enact(sender);
+  const a = sender?.dataset.action;
   if (!a) return;
+  if (a.startsWith("way-") || a.startsWith("traceway-")) {
+    const [kind, x, y, type = "0"] = a.split("-");
+    if (theme !== "Transport" || !paths) studio.theme("Transport");
+    return showWay({ trip: kind === "traceway", type: +type, a: +x, b: +y });
+  }
+  if (a.startsWith("power-")) return divine.handle(a.slice(6));
+  if (a.startsWith("realm-")) {
+    const [, tab, id] = a.split("-");
+    return office.start(tab, +id);
+  }
+  if (a.startsWith("news-")) return office.news(a.slice(5));
   if (a.startsWith("dip-"))
     return diplomats.handle(a).catch((err) => notify(err.message));
   if (a === "col-open" || a.startsWith("col-open-"))
@@ -996,7 +1183,7 @@ $("content").onclick = (e) => {
     if (
       confirm(
         (a === "relief" ? "Send supplies to " : "Start a war against ") +
-          state.cities[target].name +
+          settlementLabel(state, state.cities[target]) +
           "?",
       )
     )
@@ -1055,6 +1242,13 @@ $("content").onclick = (e) => {
     tour(
       lots[(index + (a === "next-lot" ? 1 : -1) + lots.length) % lots.length],
     );
+  }
+  if (a === "approaches") {
+    pan.setScalar(0);
+    azimuth = 0;
+    goal = mobile ? 0.00158 : 0.00164;
+    hide();
+    return;
   }
   if (a === "visit") {
     pan.setScalar(0);
@@ -1226,8 +1420,8 @@ function tour(lot, move = true) {
   touring = lot;
   if (move) {
     azimuth = lot.angle || 0;
-    pan.set(lot.x, lot.height * 0.45, lot.z).multiplyScalar(0.000004);
-    goal = 0.000004 * Math.max(7.9, lot.height * 2.5);
+    pan.set(lot.x, lot.height * 0.45, lot.z).multiplyScalar(UNIT);
+    goal = UNIT * Math.max(7.9, lot.height * 2.5);
   }
   const info =
     k < 8
@@ -1373,23 +1567,29 @@ function routes(c) {
     (routes
       .map((r) => {
         const other = state.cities[r.a === id ? r.b : r.a];
-        return row(
-          other.name + " · " + r.status + " · " + (r.sea ? "Sea" : "Land"),
-          (
-            detail.life?.transit.find(
-              (sh) => sh.a === r.a && sh.b === r.b && sh.sent === state.year,
-            )?.cargo ?? r.flows
+        const sea = r.journey?.sea ?? r.sea;
+        const cargo = (
+          detail.life?.transit.find(
+            (sh) => sh.a === r.a && sh.b === r.b && sh.sent === state.year,
+          )?.cargo ?? r.flows
+        )
+          .map((n, i) =>
+            n
+              ? (n > 0 === (r.a === id) ? "↑ " : "↓ ") +
+                ["Food", "Timber", "Ore", "Salt", "Luxuries", "Steel"][i] +
+                " " +
+                Math.abs(n).toFixed(2)
+              : "",
           )
-            .map((n, i) =>
-              n
-                ? (n > 0 === (r.a === id) ? "↑ " : "↓ ") +
-                  ["Food", "Timber", "Ore", "Salt", "Luxuries", "Steel"][i] +
-                  " " +
-                  Math.abs(n).toFixed(2)
-                : "",
-            )
-            .filter(Boolean)
-            .join(" · ") || "No cargo",
+          .filter(Boolean)
+          .join(" · ");
+        return row(
+          settlementLabel(state, other) +
+            " · " +
+            r.status +
+            " · " +
+            (sea ? "Sea" : "Land"),
+          (cargo || "No cargo") + journeyLine(r, "trade"),
           "go" + other.tile,
         );
       })
@@ -1484,19 +1684,22 @@ function campaigns() {
     "Strategy",
     "<h2>Active wars</h2>" +
       (state.wars
-        .map((w) =>
-          row(
+        .map((w) => {
+          const countries = campaignCountries(state, w).join(" × ");
+          const towns = w.sides.map((i) => state.cities[i].name).join(" × ");
+          return row(
             "Since " + w.started + " · " + w.cause,
-            w.sides.map((i) => state.cities[i].name).join(" × "),
+            countries + (countries === towns ? "" : "<br>" + towns),
             "war" + w.sides[0],
-          ),
-        )
+          );
+        })
         .join("") || "<p>No active campaigns.</p>") +
       action("Diplomacy", "dip-home") +
       action("Watch sample battle", "sample") +
       "<p>Pelis and Lorune · Years 2030–2036. A read-only recording from a separate world.</p>" +
-      "<h3>Trade network</h3><p>Gold trails show overland cargo, blue trails show sea routes. Select a settlement for its partners and imports.</p>" +
-      action("Settlements", "places"),
+      "<h3>Trade network</h3><p>Gold trails run overland. Blue trails cross the sea. Select a settlement to see cargo and how terrain changes travel costs.</p>" +
+      action("Settlements", "places") +
+      remembrance(state),
     "wars",
   );
 }
@@ -1530,6 +1733,8 @@ function battle(id, fly = false) {
   showRoutes = true;
   paths = true;
   const [a, b] = w.sides.map((i) => state.cities[i]);
+  const countries = campaignCountries(state, w);
+  const towns = a.name + " × " + b.name;
   if (fly) {
     frame = null;
     const u = point(a.tile),
@@ -1544,26 +1749,30 @@ function battle(id, fly = false) {
   panel(
     "Campaign · Year " + (state.year - w.started + 1),
     "<h2>" +
-      a.name +
-      " × " +
-      b.name +
-      "</h2><p>Fighting over " +
+      towns +
+      "</h2>" +
+      (countries.join(" × ") === towns
+        ? ""
+        : "<small>" + countries.join(" × ") + "</small>") +
+      "<p>Fighting over " +
       w.cause +
       ". The gold line marks the front.</p>" +
+      '<div id="campaign-route">' +
+      journeyLine(w, "military") +
+      "</div>" +
       (w.theater
         ? action("Enter battlefield", "field") +
+          frontBrief(w) +
           "<p>" +
           w.theater.terrain.join(" · ") +
           "</p>"
         : "") +
       (w.coalition
         ? w.sides
-            .map((side, k) => {
+            .map((_, k) => {
               const t = w.coalition,
                 names = (ids) =>
-                  ids
-                    .map((n) => (state.cities[n] ?? live.cities[n])?.name)
-                    .join(", ");
+                  ids.map((n) => countryName(state, n)).join(", ");
               if (
                 !t.allies[k].length &&
                 !t.proxies[k].length &&
@@ -1571,7 +1780,7 @@ function battle(id, fly = false) {
                 !t.aid[k]
               )
                 return "";
-              return `<div class="scene-card"><small>${state.cities[side].name} · Coalition</small>${t.allies[k].length ? "Allies · " + names(t.allies[k]) + "<br>" : ""}${t.proxies[k].length ? "Proxy sponsors · " + names(t.proxies[k]) + "<br>" : ""}${fmt(t.troops[k])} troops sent · ${t.aid[k].toFixed(2)} aid</div>`;
+              return `<div class="scene-card"><small>${countries[k]} · Coalition</small>${t.allies[k].length ? "Allies · " + names(t.allies[k]) + "<br>" : ""}${t.proxies[k].length ? "Proxy sponsors · " + names(t.proxies[k]) + "<br>" : ""}${fmt(t.troops[k])} troops sent · ${t.aid[k].toFixed(2)} aid</div>`;
             })
             .join("")
         : "") +
@@ -1583,9 +1792,8 @@ function battle(id, fly = false) {
         .map((c, i) => {
           const impact = w.impact?.[i];
           if (impact) c = { ...c, ...impact };
-          const nation = state.cities.filter(
-            (x) => x.nation === c.nation && x.n,
-          );
+          const owner = w.coalition?.[i ? "b" : "a"] ?? c.nation;
+          const nation = state.cities.filter((x) => x.nation === owner && x.n);
 
           return (
             '<div><small style="color:' +
@@ -1607,8 +1815,8 @@ function battle(id, fly = false) {
             " supply<br>+" +
             fmt(w.reinforcements[i]) +
             " arrivals</p><small>" +
-            (state.cities[c.nation] || live.cities[c.nation]).name +
-            " realm</small>" +
+            countries[i] +
+            "</small>" +
             fmt(nation.reduce((x, y) => x + y.n, 0)) +
             " people" +
             (historyMode ? " (atlas)" : "") +
@@ -1675,6 +1883,10 @@ function battle(id, fly = false) {
     frame = +slider.value;
     const year = w.started + frame;
     recorded = annual.find((entry) => entry.year === year) || null;
+    $("campaign-route").innerHTML = journeyLine(
+      recorded ?? (frame === w.history.length - 1 ? w : null),
+      "military",
+    );
     $("fronts").innerHTML = lines(
       recorded || { ...w, fronts: w.history[frame] },
       w.history[frame - 1],
@@ -1751,6 +1963,7 @@ async function update(s) {
   await refreshDetail();
   if (historyMode || state !== s) return;
   if (mode === "region" && selected !== null) inspectRegion();
+  if (mode === "council") office.refresh();
   if (mode === "field") ops.refresh();
   if (mode === "research") {
     if (detail?.lab && inhabited(selected)) lab.research();
@@ -1763,6 +1976,7 @@ async function update(s) {
     if (detail?.court) showCourt();
     else hide();
   }
+  if (mode === "roads") showWay(roadFocus, false);
   if (mode === "wars") campaigns();
   if (mode === "battle") battle(focus);
   if (mode === "architecture" || mode === "tour") {
@@ -1792,7 +2006,7 @@ async function update(s) {
   if (mode === "legacy") studio.legacy();
   if (mode === "economy" && detail?.society) studio.economy();
   if (mode === "people" && detail?.society) studio.people();
-  if (mode === "powers") god();
+  if (mode === "powers") divine.refresh();
   const events = await get("history");
   latest = events[0]?.id || 0;
   $("count").textContent = latest > since ? fmt(latest - since) : "";
@@ -1816,12 +2030,15 @@ function connect() {
   if (document.hidden || socket) return;
   clearTimeout(retry);
   const seen = [state.year, state.revision, state.speed].join(",");
+  const codec = typeof DecompressionStream === "function" ? "deflate" : "json";
   const ws = (socket = new WebSocket(
     (location.protocol === "https:" ? "wss" : "ws") +
       "://" +
       location.host +
       "/ws" +
-      (historyMode ? "" : "?seen=" + seen),
+      "?codec=" +
+      codec +
+      (historyMode ? "" : "&seen=" + seen),
   ));
   ws.onopen = () => {
     if (socket === ws && !historyMode)
@@ -1829,10 +2046,27 @@ function connect() {
         ? live.rate * live.speed + " years / day"
         : "Paused";
   };
+  // Decode in sequence. Two snapshots can arrive during a terrain rebuild.
+  let frames = Promise.resolve();
   ws.onmessage = (e) => {
-    if (socket !== ws) return;
-    live = JSON.parse(e.data);
-    if (!historyMode) update(live).catch(recover);
+    frames = frames
+      .then(async () => {
+        if (socket !== ws) return;
+        const json =
+          typeof e.data === "string"
+            ? e.data
+            : await new Response(
+                e.data.stream().pipeThrough(new DecompressionStream("deflate")),
+              ).text();
+        if (socket !== ws) return;
+        const next = JSON.parse(json);
+        if (next.year < live.year || next.revision < live.revision) return;
+        live = next;
+        if (!historyMode) await update(live);
+      })
+      .catch(() => {
+        if (socket === ws) recover();
+      });
   };
   ws.onclose = () => {
     if (socket === ws) recover();
@@ -1868,6 +2102,7 @@ function paint(frame) {
   if (selected !== null) refreshDetail();
 }
 const readWorld = () => ({
+  world,
   town,
   state,
   selected,
@@ -1876,6 +2111,48 @@ const readWorld = () => ({
   history: historyMode,
   mode,
 });
+const aimAt = (tile, range = 0.14) => {
+  target = point(tile);
+  if (normal.dot(target) < -0.8) normal.copy(target);
+  pan.setScalar(0);
+  goal = range;
+};
+const divine = miracles({
+  read: readWorld,
+  $,
+  get,
+  action,
+  panel,
+  notify,
+  aim: aimAt,
+});
+const office = council({
+  read: readWorld,
+  panel,
+  notify,
+  action,
+  grid,
+  get,
+  $,
+  aim: aimAt,
+  focus: (i, tab) => {
+    const tile = state.cities[i].tile;
+    aimAt(tile, tab === "frontiers" ? 0.55 : 0.21);
+    if (selected !== tile) {
+      selected = tile;
+      refreshDetail().catch((e) => notify(e.message));
+    }
+  },
+  apply: async (next) => {
+    if (historyMode || next.year < live.year || next.revision < live.revision)
+      return;
+    if (live.year !== next.year || live.revision !== next.revision) {
+      live = next;
+      await update(live);
+    }
+  },
+});
+$("council").onclick = () => office.start();
 const submitTreaty = (colonial) => async (cmd, a, b) => {
   if (historyMode || state.sample) {
     notify("Return to live to intervene");
@@ -1922,6 +2199,24 @@ const diplomats = embassy({
   notify,
   get,
   submit: submitTreaty(false),
+  focusRoute: (tiles) => {
+    const positions = tiles.map(point);
+    target = positions.reduce((a, b) => a.add(b), new V()).normalize();
+    const span = Math.max(...positions.map((v) => v.distanceTo(target))) * 2;
+    const portrait = innerWidth <= 850 && innerHeight > innerWidth;
+    const room = portrait
+      ? Math.min(0.31, (innerWidth / innerHeight) * 0.65)
+      : Math.min(
+          0.59,
+          ((innerWidth - $("drawer").offsetWidth) * 0.72) / innerHeight,
+        );
+    goal = Math.max(
+      0.044,
+      Math.min(2, span / (0.728 * Math.max(0.18, room)) + 0.008),
+    );
+    if (normal.dot(target) < -0.8) normal.copy(target);
+    pan.setScalar(0);
+  },
   center: (i) => {
     focusCapital = state.cities[i].tile;
     target = point(focusCapital);
@@ -2010,6 +2305,43 @@ const ops = operations({
   renderer,
   $,
   send,
+  async order(w, side, type, dest, unit) {
+    if (historyMode || state.year !== w.year || mode !== "field")
+      return notify("Return to the live front");
+    const i = w.sides[side],
+      cmd = [type, w.started, w.sides[1 - side], dest, unit].join("/");
+    try {
+      const r = await fetch("/api/council", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tab: "line",
+          i,
+          to: i,
+          cmd,
+          year: w.year,
+          revision: state.revision,
+        }),
+      });
+      if (!r.ok) throw Error(await r.text());
+      const next = await r.json();
+      if (
+        !historyMode &&
+        next.revision >= live.revision &&
+        next.year >= live.year
+      ) {
+        live = next;
+        await update(live);
+      }
+      notify(
+        type === "Auto"
+          ? "Autonomous command restored"
+          : "Orders received for next year",
+      );
+    } catch (e) {
+      notify(e.message);
+    }
+  },
   back: (id) => (id == null ? campaigns() : battle(id, true)),
 });
 const neighborhoods = observatory({
@@ -2026,7 +2358,7 @@ const neighborhoods = observatory({
     history: historyMode,
   }),
   go: (lot, zoom, close) => {
-    pan.set(lot.x, 0.62, lot.z).multiplyScalar(0.000004);
+    pan.set(lot.x, 0.62, lot.z).multiplyScalar(UNIT);
     azimuth = 0;
     goal = zoom;
     if (close) hide();
@@ -2045,10 +2377,12 @@ const studio = explorer({
   read: () => ({ state, selected, detail, live, history: historyMode, mode }),
   layer: (k) => {
     theme = k;
-    view.layer.value =
-      k === "Political" ? 0 : k === "Climate" ? 2 : k === "Terrain" ? 3 : 1;
     showRoutes = k !== "Terrain";
-    paths = ["Trade", "Political", "Military"].includes(k);
+    paths = ["Transport", "Trade", "Political", "Military"].includes(k);
+    if (k === "Transport") {
+      if (distance > 0.65) goal = 0.25;
+      showWay(null);
+    } else if (mode === "roads") hide();
     if (k === "Space") goal = 2.65;
     redraw();
   },

@@ -5,6 +5,7 @@ import {
   capitalArcs,
   layout,
   network,
+  proximity,
   relations,
 } from "../frontend/dip-map.js";
 
@@ -14,6 +15,81 @@ const nations = Array.from({ length: 960 }, (_, id) => ({
   pop: id + 1,
   capital: id,
 }));
+
+test("small clans meet at borders before formal ties, with the local town first", () => {
+  const report = {
+    nations,
+    ties: [],
+    neighbors: [
+      { a: 0, b: 3, border: false, km: 190, towns: [0, 3], trust: -4 },
+      { a: 1, b: 3, border: true, km: 245, towns: [1, 2], trust: 18 },
+      { a: 2, b: 3, border: true, km: 209, towns: [5, 2], trust: 0 },
+    ],
+  };
+  const graph = relations(report, 3);
+  const cities = ["A", "B", "C", "D"].map((name) => ({ name }));
+  assert.deepEqual(
+    graph.neighbors.map(([k]) => k),
+    [2, 1, 0],
+  );
+  assert.deepEqual(network(graph, 3).nodes, [3, 2, 1, 0]);
+  assert.equal(graph.direct.get(0).kind, "Nearby contact");
+  assert.equal(graph.direct.get(1).kind, "Border contact");
+  assert.deepEqual(proximity(graph.direct.get(1), cities, 3), {
+    reason: "Shared border",
+    distance: "245 km",
+    towns: "C ↔ B",
+    trust: "Estimated trust +18",
+  });
+  assert.equal(proximity(graph.direct.get(2), cities, 3).towns, "");
+  assert.equal(
+    proximity(graph.direct.get(2), cities, 3).trust,
+    "Estimated trust 0",
+  );
+  assert.equal(report.ties.length, 0);
+});
+
+test("a border explains existing ties without replacing treaties or wars", () => {
+  const treaty = { a: 1, b: 0, kind: "Alliance", trust: 72, until: 100 };
+  const report = {
+    nations,
+    ties: [treaty],
+    wars: [{ a: 0, b: 2 }],
+    neighbors: [
+      { a: 0, b: 1, border: true, km: 311, towns: [3, 4], trust: 72 },
+      { a: 0, b: 2, border: false, km: 562, towns: [5, 6], trust: 5 },
+    ],
+  };
+  const graph = relations(report, 0);
+  assert.equal(graph.direct.size, 2);
+  assert.equal(graph.edges.length, 2);
+  assert.equal(graph.direct.get(1).kind, "Alliance");
+  assert.equal(graph.direct.get(1).until, 100);
+  assert.equal(proximity(graph.direct.get(1), nations, 0).trust, "Trust +72");
+  assert.equal(
+    proximity(graph.direct.get(1), nations, 0).towns,
+    "Nation 3 ↔ Nation 4",
+  );
+  assert.equal(graph.direct.get(2).kind, "War");
+  assert.equal(proximity(graph.direct.get(2), nations, 0).trust, "");
+  assert.equal(proximity(treaty, nations, 0), undefined);
+  assert.equal(treaty.neighbor, undefined);
+});
+
+test("a small mobile network keeps the closest border among distant contacts", () => {
+  const graph = relations(
+    {
+      nations,
+      ties: [12, 15, 24, 82].map((b) => ({ a: 0, b, kind: "Trade bloc" })),
+      neighbors: [
+        { a: 0, b: 1, border: true, km: 120, towns: [0, 1], trust: 2 },
+      ],
+    },
+    0,
+  );
+  assert.deepEqual(network(graph, 4).nodes, [0, 12, 15, 24, 1]);
+  assert.equal(graph.direct.size, 5);
+});
 
 test("war, allied support and sponsors replace lower-priority routes without creating self-links", () => {
   const graph = relations(

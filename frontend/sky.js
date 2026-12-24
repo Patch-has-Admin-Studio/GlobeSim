@@ -60,8 +60,17 @@ export function reflections() {
   let last = -1;
   return (scene, renderer, camera, town, clock, planet) => {
     const water = town?.userData.water;
+    const detail =
+      1 -
+      T.MathUtils.smoothstep(
+        planet.material.uniforms.zoom.value,
+        0.00038,
+        0.0016,
+      );
+    if (water) water.material.uniforms.detail.value = detail;
     if (
       !water ||
+      !detail ||
       !town.visible ||
       clock - last < (planet.material.uniforms.mobile?.value ? 0.15 : 0.065)
     )
@@ -99,11 +108,12 @@ export function reflections() {
     last = clock;
   };
 }
-export function oceanMaterial() {
+export function oceanMaterial(coastal) {
   return new T.ShaderMaterial({
     uniforms: {
       time: { value: 0 },
       sun: { value: 1 },
+      detail: { value: 1 },
       reflector: { value: null },
       mirrorVP: { value: new T.Matrix4() },
     },
@@ -115,11 +125,11 @@ varying vec3 surface;varying float coast;
 void main(){
 vec3 p=position;
 p.y+=.05*sin(p.x*.85+time*1.85)*cos(p.z*1.3+time)+.034*sin(p.x*2.31+p.z*.7-time*2.);
-surface=p;coast=uv.y>.9?(1.-uv.y)*420.:42.;
+surface=p;coast=${coastal ? "(1.-uv.y)*(1.-uv.y)*420." : "420."};
 projected=mirrorVP*modelMatrix*vec4(p,1.);
 gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }`,
-    fragmentShader: `uniform float time,sun;uniform sampler2D reflector;varying vec4 projected;varying vec3 surface;varying float coast;
+    fragmentShader: `uniform float time,sun,detail;uniform sampler2D reflector;varying vec4 projected;varying vec3 surface;varying float coast;
 void main(){
 vec2 q=surface.xz;
 float ripple=sin(q.x*4.17+sin(q.y*2.+time)*2.+time)*cos(q.y*5.1+time);
@@ -134,25 +144,60 @@ water=mix(water,vec3(.08,.51,.49),.44*(1.-smoothstep(0.,15.,coast)));
 float breakers=cos(coast*2.4+time*1.65+wave*2.1+ripple*.4);
 float foam=(1.-smoothstep(.0,5.,coast))*smoothstep(.3,.98,breakers);
 water=mix(water,vec3(.84,.96,.96),.72*foam);
-gl_FragColor=vec4((water+.47*spec)*(.31+.69*sun),.89);}`,
+vec3 bay=mix(vec3(.13,.48,.51),vec3(.045,.29,.38),smoothstep(0.,65.,coast));
+gl_FragColor=vec4(mix(bay,water+.47*spec,detail)*(.31+.69*sun),mix(1.,.89,detail));}`,
   });
 }
 
-export function surfaceTexture(material) {
+// Use the globe's clock and latitude for both hemispheres. Hold a little of
+// winter's snow into spring. High slopes retain their own snow line.
+export function seasons(root, detail, c) {
+  const latitude = detail.tile.p?.[1] ?? root.position.y;
+  const temp = detail.temp ?? 12;
+  const weather = detail.society?.weather ?? c?.weather;
+  const snowfall = weather === "Snow" || weather === "Blizzard";
+  const snow = new T.Vector4();
+  root.userData.season = { value: snow };
+  function update(time) {
+    const phase = time * 0.047;
+    const summer = Math.sin(phase) * latitude;
+    const autumn = Math.max(0, -Math.cos(phase) * latitude);
+    const air = temp + 10 * Math.sin(phase - 0.22) * latitude;
+    const cover = 1 - T.MathUtils.smoothstep(air, -7, 3);
+    snow.set(
+      Math.max(cover, snowfall ? 0.73 : 0),
+      Math.min(1, autumn * 1.8),
+      summer,
+      Math.max(5, 16 + air * 0.55),
+    );
+  }
+  update(0);
+  root.userData.effects.push(update);
+}
+
+export function surfaceTexture(material, season, foliage = 0) {
   material.onBeforeCompile = (shader) => {
+    shader.uniforms.localSeason = season ?? {
+      value: new T.Vector4(0, 0, 0, 1000),
+    };
+    shader.uniforms.leafKind = { value: foliage };
     shader.vertexShader =
-      "varying vec3 localCoord;\n" +
+      "varying vec3 localCoord;varying float roofFacing;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
 #ifdef USE_INSTANCING
 localCoord=(instanceMatrix*vec4(position,1.)).xyz;
+mat3 basis=mat3(instanceMatrix);
+vec3 scale2=vec3(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2]));
+roofFacing=normalize(basis*(normal/max(scale2,vec3(1e-7)))).y;
 #else
 localCoord=position;
+roofFacing=normal.y;
 #endif`,
       );
     shader.fragmentShader =
-      "varying vec3 localCoord;\n" +
+      "varying vec3 localCoord;varying float roofFacing;uniform vec4 localSeason;uniform float leafKind;\n" +
       shader.fragmentShader.replace(
         "#include <color_fragment>",
         `#include <color_fragment>
@@ -161,6 +206,15 @@ float grain=fract(sin(dot(cell,vec3(137.,21.,331.)))*131.2);
 float strata=.5+.5*sin(localCoord.y*55.+.7*sin(localCoord.z*32.));
 float fade=1.-smoothstep(.015,.18,length(fwidth(localCoord)));
 diffuseColor.rgb*=1.+fade*(.19*(grain-.5)+.08*(strata-.5));
+float patchTone=.5+.24*sin(localCoord.x*1.63+sin(localCoord.z))+.23*cos(localCoord.z*2.2+localCoord.x*.7);
+if(leafKind>0.) {
+ float rust=localSeason.y*leafKind*(.52+patchTone*.68);
+ diffuseColor.rgb*=vec3(1.+3.3*rust,.94+localSeason.z*.17-.29*rust,.94-.46*rust);
+}
+float summit=leafKind<0.?smoothstep(localSeason.w-4.,localSeason.w+3.,localCoord.y):0.;
+float cover=max(localSeason.x,summit);
+float powder=smoothstep(0.,.42,cover-.46*patchTone-.11*fade*grain)*smoothstep(.14,.83,roofFacing);
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.76,.846,.906)*(.9+.12*patchTone),.92*powder);
 `,
       );
   };

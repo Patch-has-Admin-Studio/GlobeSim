@@ -12,17 +12,33 @@ city["district"]=json!(c.district);
 city["traits"]=json!(c.units.first().map(|u|u.genes));
 }
 city}).collect();
-    json!({"diplomacy":s.diplomacy_report(),"colonial":s.colonial_report(),"space":s.space_report(),"year":s.year,"speed":s.speed,"pop":s.population(),"tier":s.pop_tier,"cities":cities,"wars":s.wars.iter().map(|w|s.report(w)).collect::<Vec<_>>(),"routes":s.routes,"warming":s.pollution,"revision":s.revision,"policies":s.living.policies,"alerts":s.living.alerts,"wonders":s.living.wonders})
+    json!({"network":s.network.report(),"front":s.front_report(),"land":s.land_report(),"realms":s.realm_report(),"frontiers":s.frontier_report(),"forces":s.forces_report(),"corridors":s.corridor_report(),"diplomacy":s.diplomacy_report(),"colonial":s.colonial_report(),"space":s.space_report(),"year":s.year,"speed":s.speed,"pop":s.population(),"tier":s.pop_tier,"cities":cities,"wars":s.wars.iter().map(|w|s.report(w)).collect::<Vec<_>>(),"routes":s.route_report(),"warming":s.pollution,"revision":s.revision,"policies":s.living.policies,"alerts":s.living.alerts,"wonders":s.living.wonders})
+}
+// Old atlases use SQLite TEXT. New frames are zlib BLOBs, independently
+// decodable so a seek never has to replay a delta chain.
+pub(crate) fn decode_frame(value: rusqlite::types::ValueRef<'_>) -> Option<Value> {
+    match value {
+        rusqlite::types::ValueRef::Text(text) => serde_json::from_slice(text).ok(),
+        rusqlite::types::ValueRef::Blob(bytes) => {
+            let raw =
+                miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(bytes, 128 * 1024 * 1024)
+                    .ok()?;
+            serde_json::from_slice(&raw).ok()
+        }
+        _ => None,
+    }
 }
 pub fn frame(tx: &Connection, s: &Sim, marked: bool) {
     let auto = crate::chronicle::milestones(tx, s);
     if auto || marked || s.year % 5 == 0 {
         crate::chronicle::record_land(tx, s);
-        tx.execute("INSERT OR REPLACE INTO atlas(year,people,frame,marked) VALUES(?1,?2,?3,MAX(?4,COALESCE((SELECT marked FROM atlas WHERE year=?1),0)))",params![s.year,s.population(),overview(s,true).to_string(),marked||auto]).unwrap();
+        tx.execute("INSERT OR REPLACE INTO atlas(year,people,frame,marked) VALUES(?1,?2,?3,MAX(?4,COALESCE((SELECT marked FROM atlas WHERE year=?1),0)))",params![s.year,s.population(),miniz_oxide::deflate::compress_to_vec_zlib(&serde_json::to_vec(&overview(s,true)).unwrap(),2),marked||auto]).unwrap();
     }
     for w in s.wars.iter().chain(s.living.finished.iter()) {
+        s.record_muster(tx, w);
         let mut snapshot = s.report(w);
         snapshot["year"] = json!(s.year);
+        snapshot["line"] = s.chart(w, true);
         snapshot["impact"]=json!(w.sides.map(|i|{
             let c=&s.cities[i];
             let p=&s.living.places[i];
@@ -38,7 +54,10 @@ pub fn frame(tx: &Connection, s: &Sim, marked: bool) {
                 w.sides[0],
                 w.sides[1],
                 s.year,
-                snapshot.to_string()
+                miniz_oxide::deflate::compress_to_vec_zlib(
+                    &serde_json::to_vec(&snapshot).unwrap(),
+                    2
+                )
             ],
         )
         .unwrap();
@@ -51,15 +70,15 @@ pub async fn timeline(
     let g = g.lock().unwrap();
     let conn = &g.db.0;
     if let Some(y) = q.get("year") {
-        let frame: Option<String> = conn
+        let frame: Option<Option<Value>> = conn
             .query_row(
                 "SELECT frame FROM atlas WHERE year<=? ORDER BY year DESC LIMIT 1",
                 [y],
-                |row| row.get(0),
+                |row| Ok(decode_frame(row.get_ref(0)?)),
             )
             .optional()
             .unwrap();
-        return Json(frame.map_or(Value::Null, |v| serde_json::from_str(&v).unwrap()));
+        return Json(frame.flatten().unwrap_or(Value::Null));
     }
     if let (Some(start), Some(a), Some(b)) = (q.get("start"), q.get("a"), q.get("b")) {
         let mut stmt = conn
@@ -67,7 +86,10 @@ pub async fn timeline(
             .unwrap();
         let frames: Vec<Value> = stmt
             .query_map(params![start, a, b], |row| {
-                let mut frame: Value = serde_json::from_str(&row.get::<_, String>(1)?).unwrap();
+                let mut frame: Value = decode_frame(row.get_ref(1)?).unwrap_or(Value::Null);
+                if !frame.is_object() {
+                    return Ok(Value::Null);
+                }
                 frame["year"] = json!(row.get::<_, u64>(0)?);
                 Ok(frame)
             })

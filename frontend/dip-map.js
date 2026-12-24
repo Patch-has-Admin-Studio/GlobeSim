@@ -1,3 +1,8 @@
+import { drawTrace } from "./crossing.js";
+import { radius } from "./terrain.js";
+import { journeyInfo } from "./journey.js";
+import { capitalIndex, countryName } from "./country.js";
+
 // The same relationships drive the capital-to-capital routes and the local network.
 const ink = {
   war: ["#ff7866", "War", []],
@@ -7,9 +12,12 @@ const ink = {
   pact: ["#ceadff", "Pact", [8, 4]],
   covert: ["#ff9dd2", "Covert", [2, 4]],
   union: ["#d7dba0", "Shared group", [2, 6]],
+  neighbor: ["#b4da83", "Neighbor", [4, 4]],
   neutral: ["#9fb2cb", "Contact", [2, 5]],
 };
 const categories = {
+  "Border contact": "neighbor",
+  "Nearby contact": "neighbor",
   War: "war",
   Alliance: "defense",
   "Joint defense": "defense",
@@ -28,6 +36,35 @@ const categories = {
 const category = (e) => (e.group ? "union" : (categories[e.kind] ?? "neutral"));
 const includes = (edge, id) => edge.a === id || edge.b === id;
 const partner = (edge, id) => (edge.a === id ? edge.b : edge.a);
+const pairKey = (e) => Math.min(e.a, e.b) + "/" + Math.max(e.a, e.b);
+function closer({ neighbor: a }, { neighbor: b }) {
+  if (!a || !b) return Number(!!b) - Number(!!a);
+  return (
+    Number(b.border) - Number(a.border) ||
+    (a.journey?.km ?? a.km) - (b.journey?.km ?? b.km)
+  );
+}
+
+export function proximity(edge, cities, focus) {
+  const near = edge?.neighbor;
+  if (!near) return;
+  const [a, b] = near.towns ?? [];
+  const first = cities[near.a === focus ? a : b]?.name;
+  const second = cities[near.a === focus ? b : a]?.name;
+  const trust = edge.kind === "War" ? null : (edge.trust ?? near.trust);
+  return {
+    reason: near.border ? "Shared border" : "Nearby",
+    distance:
+      near.km.toLocaleString("en-US") + (near.journey ? " km direct" : " km"),
+    towns: first && second ? first + " ↔ " + second : "",
+    trust:
+      trust == null
+        ? ""
+        : (edge.trust == null ? "Estimated trust " : "Trust ") +
+          (trust > 0 ? "+" : "") +
+          trust,
+  };
+}
 const priority = (e) =>
   ({
     War: 12,
@@ -51,9 +88,13 @@ export function relations(report, focus) {
   const links = new Map();
   function insert(e) {
     if (!nations.has(e.a) || !nations.has(e.b) || e.a === e.b) return;
-    const key = Math.min(e.a, e.b) + "/" + Math.max(e.a, e.b);
+    const key = pairKey(e);
     const existing = links.get(key);
-    if (!existing || priority(e) > priority(existing)) links.set(key, e);
+    if (!existing || priority(e) > priority(existing)) {
+      if (existing?.trust != null && e.kind !== "War")
+        e = { ...e, trust: existing.trust };
+      links.set(key, e);
+    }
   }
   for (const e of report.ties) insert(e);
   // Only include group links to the selected member, avoiding a quadratic clique.
@@ -71,10 +112,26 @@ export function relations(report, focus) {
         insert({ a, b, kind: "Proxy support" });
     }
   }
+  // A border explains a relationship, never replaces an alliance or a war.
+  // Keep the nearest towns in the report's order, even for reversed treaties.
+  for (const near of report.neighbors ?? []) {
+    const key = pairKey(near);
+    const current = links.get(key);
+    if (current) links.set(key, { ...current, neighbor: near });
+    else
+      insert({
+        a: near.a,
+        b: near.b,
+        kind: near.border ? "Border contact" : "Nearby contact",
+        contactOnly: true,
+        neighbor: near,
+      });
+  }
   const edges = [...links.values()].sort(
     (a, b) =>
       Number(includes(b, focus)) - Number(includes(a, focus)) ||
       priority(b) - priority(a) ||
+      closer(a, b) ||
       Math.abs(b.trust || 0) - Math.abs(a.trust || 0) ||
       a.a - b.a ||
       a.b - b.b,
@@ -82,18 +139,26 @@ export function relations(report, focus) {
   const direct = new Map(
     edges.filter((e) => includes(e, focus)).map((e) => [partner(e, focus), e]),
   );
-  return { nations, edges, direct, focus };
+  const neighbors = [...direct]
+    .filter(([, e]) => e.neighbor)
+    .sort(([, a], [, b]) => closer(a, b));
+  return { nations, edges, direct, neighbors, focus };
 }
 
 // Direct contacts first, then their contacts, then the most populated nations.
 // Disconnected nations have no line to the focus and never imply a treaty.
 export function network(graph, limit) {
-  const { nations, edges, direct, focus } = graph;
+  const { nations, edges, direct, neighbors, focus } = graph;
   const ids = new Set();
   const add = (id) => {
     if (ids.size < limit && id !== focus) ids.add(id);
   };
-  for (const id of direct.keys()) add(id);
+  for (const id of direct.keys()) {
+    // Let a small neighboring clan stay visible even in a crowded network.
+    if (ids.size === limit - 1 && neighbors.length) add(neighbors[0][0]);
+    add(id);
+    if (ids.size >= limit) break;
+  }
   for (const e of edges) {
     if (direct.has(e.a)) add(e.b);
     if (direct.has(e.b)) add(e.a);
@@ -222,7 +287,7 @@ export function capitalArcs(graph, cities, point) {
   for (const e of graph.edges) {
     if (arcs.length >= 110) break;
     const bold = includes(e, graph.focus);
-    if (!bold && category(e) === "neutral") continue;
+    if (!bold && ["neutral", "neighbor"].includes(category(e))) continue;
     const a = coord(e.a),
       b = coord(e.b);
     if (!a || !b) continue;
@@ -313,6 +378,7 @@ export function dipMap({ pick }) {
   document.getElementById("tactics").after(el);
   const ctx = canvas.getContext("2d");
   let selected,
+    route,
     mode,
     report,
     graph,
@@ -328,25 +394,30 @@ export function dipMap({ pick }) {
   function close() {
     if (el.hidden) return;
     el.hidden = true;
-    document.body.classList.remove("dip-chart-on", "dip-web-on");
+    document.body.classList.remove("dip-chart-on", "dip-web-on", "dip-tracing");
+    route = null;
     buttons.replaceChildren();
     report = graph = paths = positions = shown = hover = null;
     canvas.width = canvas.height = 1;
     w = h = 0;
   }
-  function set(id, type) {
-    if (selected !== id || type !== mode || el.hidden) {
+  function set(id, type, trace = null) {
+    if (selected !== id || type !== mode || route !== trace || el.hidden) {
       report = hover = null;
     }
     selected = id;
     mode = type;
+    route = trace;
+    document.body.classList.toggle("dip-tracing", !!route);
     document.body.classList.add("dip-chart-on");
     document.body.classList.toggle("dip-web-on", mode === "network");
     el.hidden = false;
   }
-  function focus(id) {
+  function focus(id, description) {
     hover = id;
     dirty = true;
+    if (description) legend.textContent = description;
+    else if (shown) legendFor(shown.edges);
   }
   function legendFor(edges) {
     const active = new Set(edges.map(category));
@@ -361,7 +432,8 @@ export function dipMap({ pick }) {
       legend.append(tag);
     }
   }
-  function buildNetwork() {
+  function buildNetwork(cities) {
+    const world = { cities, diplomacy: report };
     const small = w < 520 || h < 340;
     const limit = small
       ? h < 260
@@ -396,24 +468,61 @@ export function dipMap({ pick }) {
       const seal = document.createElement("i"),
         name = document.createElement("span"),
         info = document.createElement("em");
-      seal.textContent = n.name.charAt(0);
+      const country = countryName(world, id);
+      const capital = cities[capitalIndex(world, id)]?.name;
+      seal.textContent = country.charAt(0);
       seal.setAttribute("aria-hidden", "true");
-      name.textContent = n.name;
+      name.textContent = country;
+      const near = proximity(edge, cities, graph.focus);
       const detail = chosen
         ? `${graph.direct.size} connection${graph.direct.size === 1 ? "" : "s"}`
         : (edge?.group ?? edge?.kind ?? "No direct tie");
       info.textContent = detail;
+      const travel = journeyInfo(edge?.neighbor?.journey, "contact");
+      const description = near
+        ? [
+            near.reason,
+            travel?.distance ?? near.distance,
+            near.towns,
+            travel?.terrain,
+            travel?.effect,
+            near.trust,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : "";
       node.title = [
-        n.name,
+        country,
+        capital && "Capital " + capital,
         detail,
-        edge?.trust != null ? "Trust " + Math.round(edge.trust) : "",
+        description ||
+          (edge?.trust != null ? "Trust " + Math.round(edge.trust) : ""),
+        travel && near.distance,
+        travel?.cost,
         Number(n.pop).toLocaleString("en-US") + " people",
       ]
         .filter(Boolean)
         .join(" · ");
+      node.setAttribute("aria-label", node.title);
       node.append(seal, name, info);
+      if (near) {
+        const range = document.createElement("em");
+        range.className = "dip-distance";
+        range.textContent =
+          (edge.neighbor.border ? "Border " : "Near ") +
+          (edge.neighbor.journey?.km ?? edge.neighbor.km) +
+          " km";
+        if (edge.contactOnly) info.remove();
+        node.append(range);
+      }
       node.onclick = () => pick(id);
-      node.onpointerenter = node.onfocus = () => focus(id);
+      const preview =
+        small && travel
+          ? [near.towns, travel.distance, travel.terrain, travel.effect]
+              .filter(Boolean)
+              .join(" · ")
+          : description;
+      node.onpointerenter = node.onfocus = () => focus(id, preview);
       node.onpointerleave = node.onblur = () => focus(null);
       buttons.append(node);
     }
@@ -448,13 +557,33 @@ export function dipMap({ pick }) {
           : report.nations[0].id,
       );
       dirty = true;
-      if (mode === "network") buildNetwork();
+      if (route) {
+        buttons.replaceChildren();
+        legend.textContent = route.crossings.length
+          ? "◆  Border crossing" +
+            (route.crossings.length > 1 ? "s" : "") +
+            "   ·   " +
+            route.terrain
+          : route.terrain + " route";
+      } else if (mode === "network") buildNetwork(state.cities);
       else {
         buttons.replaceChildren();
         paths = capitalArcs(graph, state.cities, point);
         legendFor(paths.arcs.map((a) => a.e));
       }
     }
+    if (route)
+      return drawTrace(
+        ctx,
+        w,
+        h,
+        route,
+        point,
+        camera,
+        normal,
+        distance,
+        radius,
+      );
     if (mode === "network") {
       if (dirty) diagram(ctx, w, h, graph, shown, positions, hover);
       dirty = false;

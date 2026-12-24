@@ -6,6 +6,28 @@ pub(crate) fn pair(a: usize, b: usize) -> Pair {
     [a.min(b), a.max(b)]
 }
 
+use crate::{
+    geography::{air_km, Control},
+    travel::{can_invade, Journey},
+};
+#[cfg(test)]
+const EARTH_KM: f64 = 6371.;
+
+// Derived from inhabited sites, never stored in a save or mistaken for a signed treaty.
+#[derive(Serialize)]
+struct Neighbor {
+    a: usize,
+    b: usize,
+    towns: Pair,
+    km: u32,
+    border: bool,
+    trust: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    journey: Option<Journey>,
+    #[serde(skip)]
+    influence: f64,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Diplomacy {
     ties: BTreeMap<Pair, Tie>,
@@ -99,7 +121,7 @@ impl Diplomacy {
                     g.kind == "Customs union" && g.members.contains(&a) && g.members.contains(&b)
                 })
     }
-    fn trust(&self, a: usize, b: usize) -> i16 {
+    pub(crate) fn trust(&self, a: usize, b: usize) -> i16 {
         self.get(a, b).map_or(0, |t| t.trust)
     }
     fn sovereign(&self, n: usize) -> bool {
@@ -114,16 +136,52 @@ impl Diplomacy {
     }
 }
 
+// A nation ID is the permanent index of its founding settlement. Derive
+// country names from that ID alone so old saves, revolts and lost capitals
+// agree without storing new fields or advancing the simulation RNG.
+pub(crate) fn country_name(id: usize) -> String {
+    const ROOTS: [&str; 32] = [
+        "Ald", "Byn", "Cal", "Dov", "Eld", "Fir", "Gar", "Hav", "Ith", "Jor", "Kas", "Lys", "Mir",
+        "Nad", "Ost", "Pav", "Ren", "Sar", "Tal", "Var", "Auz", "Riv", "Zor", "Sov", "Dav", "Myr",
+        "Sav", "Kor", "Dor", "Erd", "Nar", "Fen",
+    ];
+    const ENDS: [&str; 32] = [
+        "eria", "ara", "enna", "adia", "enor", "ovia", "akar", "ion", "essa", "aros", "alas",
+        "avir", "una", "idia", "amor", "istan", "edor", "ora", "eth", "avia", "arae", "une",
+        "assa", "eron", "ia", "ana", "ovar", "uria", "aina", "amir", "emar", "anor",
+    ];
+    // Fixed-length stems and a different ending on each pass give 1,024
+    // unique names. A new cycle is possible with manually founded towns.
+    let root = id % ROOTS.len();
+    let row = id / ROOTS.len();
+    let end = (row + 13 * root) % ENDS.len();
+    let mut name = format!("{}{}", ROOTS[root], ENDS[end]);
+    if row >= ENDS.len() {
+        name.push_str(&format!(" {}", 1 + row / ENDS.len()));
+    }
+    name
+}
+
 impl Sim {
-    fn capitals(&self) -> Vec<Option<usize>> {
-        let mut caps: Vec<Option<usize>> = vec![None; self.cities.len()];
+    // The main town keeps the seat. If lost, use the most populous
+    // surviving town, breaking ties in founding order.
+    fn seat_rank(&self, i: usize) -> (bool, u64, std::cmp::Reverse<usize>) {
+        let c = &self.cities[i];
+        (i == c.nation, c.n, std::cmp::Reverse(i))
+    }
+    pub(crate) fn capital_of(&self, nation: usize) -> Option<usize> {
+        let founder = self.cities.get(nation)?;
+        if founder.nation == nation && founder.n > 0 {
+            return Some(nation);
+        }
+        (0..self.cities.len())
+            .filter(|&i| self.cities[i].nation == nation && self.cities[i].n > 0)
+            .max_by_key(|&i| self.seat_rank(i))
+    }
+    pub(crate) fn capitals(&self) -> Vec<Option<usize>> {
+        let mut caps = vec![None; self.cities.len()];
         for (i, c) in self.cities.iter().enumerate() {
-            if c.n == 0 {
-                continue;
-            }
-            if caps[c.nation]
-                .is_none_or(|k| i == c.nation || (k != c.nation && c.n > self.cities[k].n))
-            {
+            if c.n > 0 && caps[c.nation].is_none_or(|k| self.seat_rank(i) > self.seat_rank(k)) {
                 caps[c.nation] = Some(i)
             }
         }
@@ -148,6 +206,171 @@ impl Sim {
             pair(x, y) == pair(a, b)
         })
     }
+    #[cfg(test)]
+    fn neighbors(&self) -> BTreeMap<Pair, Neighbor> {
+        self.contacts(&self.control())
+    }
+
+    fn contacts(&self, control: &Control) -> BTreeMap<Pair, Neighbor> {
+        self.rank_contacts(control, true)
+    }
+    fn rank_contacts(&self, control: &Control, prune: bool) -> BTreeMap<Pair, Neighbor> {
+        let mut closest = BTreeMap::<Pair, Neighbor>::new();
+        let cost = |n: &Neighbor| n.journey.as_ref().map_or(u32::MAX, |j| j.cost);
+        // Border pairs come directly from the cut edges drawn on the globe.
+        // Use the easiest actual crossing even if another pair of their towns
+        // is closer as the crow flies, e.g. across a strait.
+        let mut leaders = vec![Vec::<(u32, usize)>::new(); self.cities.len()];
+        let mut consider = |[a, b]: Pair, towns: Pair, border: bool, range: f64, lower: f64| {
+            if prune && !border {
+                // All traversable edges cost at least 0.60 per km. A new
+                // route cannot affect the result if BOTH governments already
+                // have three cheaper peers, or this pair has a better path.
+                // Keep ties for the normal distance and town-ID tie breaks.
+                if [a, b]
+                    .iter()
+                    .all(|&k| leaders[k].len() == 3 && lower > leaders[k][2].0 as f64)
+                    || closest.get(&[a, b]).is_some_and(|n| lower > cost(n) as f64)
+                {
+                    return;
+                }
+            }
+            let [i, j] = towns;
+            let journey = self.journey(i, j);
+            if !border && journey.as_ref().is_none_or(|r| r.cost as f64 > range) {
+                return;
+            }
+            let km = air_km(
+                &self.tiles[self.cities[i].tile],
+                &self.tiles[self.cities[j].tile],
+            )
+            .round() as u32;
+            let n = Neighbor {
+                a,
+                b,
+                towns,
+                km,
+                border,
+                journey,
+                trust: 0,
+                influence: 0.,
+            };
+            if closest
+                .get(&[a, b])
+                .is_none_or(|e| (cost(&n), km, towns) < (cost(e), e.km, e.towns))
+            {
+                if prune && !border {
+                    for (id, peer) in [(a, b), (b, a)] {
+                        let list = &mut leaders[id];
+                        list.retain(|&(_, other)| other != peer);
+                        list.push((cost(&n), peer));
+                        list.sort_unstable();
+                        list.truncate(3);
+                    }
+                }
+                closest.insert([a, b], n);
+            }
+        };
+        for (&nations, towns) in &control.borders {
+            for &pair in towns {
+                consider(nations, pair, true, 0., 0.);
+            }
+        }
+
+        // Beyond the border, only a messenger with a real traversable path
+        // can establish local contact. The Cartesian sweep is just a prefilter.
+        let mut sites: Vec<_> = self
+            .cities
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.n > 0)
+            .map(|(i, c)| {
+                let travel = if c.tech.contains(&22) {
+                    210.
+                } else if c.tech.contains(&16) {
+                    165.
+                } else if c.tech.contains(&3) {
+                    130.
+                } else {
+                    100.
+                };
+                (i, self.tiles[c.tile].p, c.reach_km(), travel)
+            })
+            .collect();
+        sites.sort_unstable_by(|a, b| a.1[0].total_cmp(&b.1[0]).then(a.0.cmp(&b.0)));
+        let scale = 1. / (6371. * 0.60);
+        let span = (2. * sites.iter().map(|s| s.2).fold(0., f64::max) + 210.) * scale;
+        let mut candidates = Vec::new();
+        for (k, &(i, p, r, travel)) in sites.iter().enumerate() {
+            let x = self.cities[i].nation;
+            for &(j, q, t, reach) in &sites[k + 1..] {
+                if q[0] - p[0] > span {
+                    break;
+                }
+                let z = self.cities[j].nation;
+                if x == z {
+                    continue;
+                }
+                let range = r + t + f64::max(travel, reach);
+                let squared = (2. * (1. - crate::world::dot(p, q))).max(0.);
+                if squared > (range * scale).powi(2) {
+                    continue;
+                }
+                let nations = pair(x, z);
+                if !control.borders.contains_key(&nations) {
+                    let lower = squared.sqrt() / scale;
+                    candidates.push((lower, nations, if x < z { [i, j] } else { [j, i] }, range));
+                }
+            }
+        }
+        candidates.sort_unstable_by(|x, y| x.0.total_cmp(&y.0));
+        for (lower, nations, towns, range) in candidates {
+            consider(nations, towns, false, range, lower);
+        }
+        // Each government seeks three accessible contacts beyond its borders.
+        // Either side may initiate contact, and every actual border is retained.
+        let mut nearby: Vec<_> = closest
+            .values()
+            .filter(|n| !n.border)
+            .map(|n| (cost(n), [n.a, n.b]))
+            .collect();
+        nearby.sort_unstable();
+        let mut calls = vec![0; self.cities.len()];
+        for (_, [a, b]) in nearby {
+            if calls[a] >= 3 && calls[b] >= 3 {
+                closest.remove(&[a, b]);
+            }
+            calls[a] += 1;
+            calls[b] += 1;
+        }
+        for n in closest.values_mut() {
+            let [i, j] = n.towns;
+            let (x, z) = (&self.cities[i], &self.cities[j]);
+            let (p, q) = (&self.living.places[i], &self.living.places[j]);
+            let shortage = (1. - x.food.min(z.food)).clamp(0., 1.);
+            let dispute = x.claim.max(z.claim) > self.year;
+            let feud = self.politics.courts[i]
+                .feud(j, self.year)
+                .max(self.politics.courts[j].feud(i, self.year));
+            let local = 0.22 + if p.creed == q.creed { 0.12 } else { 0. }
+                - (x.culture - z.culture).abs() * 0.52
+                - shortage * 0.65
+                - feud * 0.48
+                - if dispute { 0.92 } else { 0. }
+                - if x.embargo.max(z.embargo) > self.year {
+                    0.42
+                } else {
+                    0.
+                };
+            n.influence = local * if n.border { 1. } else { 0.4 };
+            n.trust = self.diplomacy.get(n.a, n.b).map_or(
+                (n.influence * n.journey.as_ref().map_or(0.2, |j| j.contact) * 34.)
+                    .clamp(-100., 100.) as i16,
+                |t| t.trust,
+            );
+        }
+        closest
+    }
     pub fn diplomacy_report(&self) -> Value {
         let caps = self.capitals();
         let mut nations: BTreeMap<usize, Nation> = BTreeMap::new();
@@ -157,7 +380,7 @@ impl Sim {
             }
             let n = nations.entry(c.nation).or_insert_with(|| Nation {
                 id: c.nation,
-                name: self.cities[c.nation].name.clone(),
+                name: country_name(c.nation),
                 capital: caps[c.nation].unwrap(),
                 ..Default::default()
             });
@@ -171,19 +394,15 @@ impl Sim {
                 .round() as u64;
         }
         let d = &self.diplomacy;
+        let control = self.control();
         json!({"nations":nations.into_values().collect::<Vec<_>>(),"ties":d.ties.values().filter(|r|caps[r.a].is_some()&&caps[r.b].is_some()).collect::<Vec<_>>(),
+        "neighbors":self.contacts(&control).into_values().collect::<Vec<_>>(), "control":control,
         "groups":d.groups,"offers":d.offers,"wars":self.wars.iter().filter_map(|w|d.forces.get(&w.sides)).collect::<Vec<_>>()})
     }
     fn dispatch(&mut self, a: usize, b: usize, kind: &str, msg: String) {
         for n in [a, b] {
-            // Nation names remain stable when a capital changes hands.
-            let seat = if self.cities[n].nation == n && self.cities[n].n > 0 {
-                n
-            } else {
-                self.cities
-                    .iter()
-                    .position(|c| c.nation == n && c.n > 0)
-                    .unwrap_or(n)
+            let Some(seat) = self.capital_of(n) else {
+                continue;
             };
             record(
                 &mut self.events,
@@ -197,7 +416,8 @@ impl Sim {
             }
         }
     }
-    fn establish(&mut self, a: usize, b: usize, kind: &str, reason: &str) {
+    pub(crate) fn establish(&mut self, a: usize, b: usize, kind: &str, reason: &str) {
+        let dispute = kind == "Rivalry" && !self.diplomacy.protected(a, b);
         let (trust, duration) = match kind {
             "Alliance" => (75, 100),
             "Non-aggression" => (42, 50),
@@ -223,13 +443,14 @@ impl Sim {
                 tribute: 0.,
             },
         );
-        let (x, y) = (&self.cities[a].name, &self.cities[b].name);
+        let (x, y) = (country_name(a), country_name(b));
         let msg = match kind {
             "Vassal" | "Protectorate" | "Puppet" => {
                 format!("{y} became a {} of {x}", kind.to_lowercase())
             }
             "Sanctions" => format!("{x} closed its markets to {y}"),
             "Cold war" => format!("{x} and {y} began an arms race"),
+            "Rivalry" if dispute => format!("{x} and {y} entered a rivalry"),
             "Rivalry" => format!("{x} broke with {y}"),
             _ => format!(
                 "{x} and {y} agreed to a {} pact",
@@ -244,6 +465,7 @@ impl Sim {
         };
         let label = match kind {
             "Sanctions" | "Cold war" => kind,
+            "Rivalry" if dispute => "Negotiation",
             "Rivalry" => "Betrayal",
             _ => "Treaty",
         };
@@ -305,9 +527,9 @@ impl Sim {
             "Negotiation",
             format!(
                 "{} offered {} to {}{note}. A reply is due in year {}",
-                self.cities[a].name,
+                country_name(a),
                 terms,
-                self.cities[b].name,
+                country_name(b),
                 self.year + 2
             ),
         );
@@ -325,14 +547,24 @@ impl Sim {
                 self.wars.push(w)
             }
         }
-        if let Some(i) = cession.filter(|&i| self.cities[i].nation == a && self.cities[i].n > 0) {
+        // An offer can predate the loss of the original capital.
+        if let Some(i) = cession.filter(|&i| {
+            self.cities[i].nation == a && self.cities[i].n > 0 && self.capital_of(a) != Some(i)
+        }) {
             self.cities[i].nation = b;
-            self.politics.courts[i].resistance = 0.48;
-            self.living.places[i].occupied = self.year;
-            self.politics.courts[i].enemy = self.cities[b].name.clone();
+            if i == b {
+                self.politics.courts[i].resistance = 0.;
+                self.living.places[i].occupied = 0;
+            } else {
+                self.politics.courts[i].resistance = 0.48;
+                self.living.places[i].occupied = self.year;
+                self.politics.courts[i].enemy = country_name(b);
+            }
             terms.push_str(&format!(
                 " {} ceded {} to {}.",
-                self.cities[a].name, self.cities[i].name, self.cities[b].name
+                country_name(a),
+                self.cities[i].name,
+                country_name(b)
             ));
         }
         self.dispatch(
@@ -341,7 +573,9 @@ impl Sim {
             "Settlement",
             format!(
                 "{} and {} ended hostilities. {}",
-                self.cities[a].name, self.cities[b].name, terms
+                country_name(a),
+                country_name(b),
+                terms
             ),
         );
         self.establish(a, b, "Truce", "The delegations signed a ceasefire.");
@@ -393,7 +627,9 @@ impl Sim {
                     "Negotiation",
                     format!(
                         "{} declined the {} offer from {}",
-                        self.cities[b].name, o.terms, self.cities[a].name
+                        country_name(b),
+                        o.terms,
+                        country_name(a)
                     ),
                 );
             }
@@ -450,7 +686,7 @@ impl Sim {
                 return false;
             };
             if t.until <= y {
-                if t.kind != "Rivalry" {
+                if !matches!(t.kind.as_str(), "Rivalry" | "Neutral") {
                     expired.push((t.a, t.b, t.kind.clone()))
                 }
                 return false;
@@ -511,10 +747,7 @@ impl Sim {
                 a,
                 b,
                 "Treaty",
-                format!(
-                    "{} and {} · {reason}",
-                    self.cities[a].name, self.cities[b].name
-                ),
+                format!("{} and {} · {reason}", country_name(a), country_name(b)),
             );
         }
         for (a, b) in breakaways {
@@ -535,10 +768,11 @@ impl Sim {
     }
     fn organize(&mut self, members: Vec<usize>, kind: &str) {
         let a = members[0];
-        let name = format!("{} {kind}", self.cities[a].name);
+        let name = format!("{} {kind}", country_name(a));
         let list = members
             .iter()
-            .map(|&n| self.cities[n].name.as_str())
+            .copied()
+            .map(country_name)
             .collect::<Vec<_>>()
             .join(", ");
         for &n in &members {
@@ -557,8 +791,71 @@ impl Sim {
             .into(),
         });
     }
-    // Contacts start with actual trade routes. Radio opens a channel to distant powers.
-    pub fn congress(&mut self) {
+    // A shared frontier can produce a campaign even without a trade route.
+    // Routed pairs already had their chance in relations(), before congress.
+    fn frontier_conflict(&mut self, n: &Neighbor) -> bool {
+        let [i, j] = n.towns;
+        let y = self.year;
+        if !n.border
+            || self.demilitarized(i, j)
+            || !self.diplomacy.hostile(n.a, n.b)
+            || self.cities[i].peace.max(self.cities[j].peace) >= y
+            || self
+                .wars
+                .iter()
+                .any(|w| w.sides.contains(&i) || w.sides.contains(&j))
+            || self
+                .diplomacy
+                .offers
+                .iter()
+                .any(|o| pair(o.a, o.b) == [n.a, n.b])
+        {
+            return false;
+        }
+        let claim = self.cities[i].claim.max(self.cities[j].claim) > y;
+        let risk = if claim {
+            0.36
+        } else {
+            0.04 + (-n.influence).clamp(0., 1.) * 0.12
+        };
+        let Some(path) = &n.journey else {
+            return false;
+        };
+        let pinch = self.network.contested(&path.path);
+        let risk = risk + pinch.map_or(0., |(_, _, q)| 0.16 * q);
+        let [i, j] = if self.cities[j].claim > self.cities[i].claim {
+            [j, i]
+        } else {
+            [i, j]
+        };
+        if !can_invade(&self.cities[i], path) || rand01(&mut self.rng) >= risk * path.military {
+            return false;
+        }
+        let crossing = pinch.map(|(v, kind, _)| format!("control of the {kind} at region {v}"));
+        self.wars.push(crate::war::Campaign::new(
+            i,
+            j,
+            &self.cities[i],
+            &self.cities[j],
+            if let Some(name) = crossing.as_deref() {
+                name
+            } else if claim {
+                "rival territorial claims"
+            } else {
+                "a disputed frontier"
+            },
+            y,
+            &mut self.events,
+        ));
+        true
+    }
+
+    // Adjacent clans can meet before either establishes trade or develops radio.
+    #[cfg(test)]
+    fn congress(&mut self) {
+        self.meet(&self.control());
+    }
+    pub(crate) fn meet(&mut self, control: &Control) {
         let y = self.year;
         let caps = self.capitals();
         let mut contacts = BTreeSet::new();
@@ -568,6 +865,24 @@ impl Sim {
                 contacts.insert(pair(a, b));
             }
         }
+        let routes = contacts.clone();
+        let mut exchange = BTreeMap::new();
+        for r in &self.routes {
+            let [a, b] = self.nation_id([r.a, r.b]);
+            if a != b {
+                if let Some(path) = self.journey(r.a, r.b) {
+                    let m = exchange.entry(pair(a, b)).or_insert(0_f64);
+                    *m = m.max(path.contact);
+                }
+            }
+        }
+        let neighbors = self.contacts(control);
+        self.boundary_council(
+            neighbors
+                .iter()
+                .filter_map(|(&pair, n)| n.border.then_some((pair, n.towns))),
+        );
+        contacts.extend(neighbors.keys().copied());
         let foreign: Vec<_> = caps
             .iter()
             .enumerate()
@@ -590,6 +905,11 @@ impl Sim {
             if opponents.contains(&[a, b]) {
                 continue;
             }
+            let neighbor = neighbors.get(&[a, b]);
+            let routed = routes.contains(&[a, b]);
+            if !routed && neighbor.is_some_and(|n| self.frontier_conflict(n)) {
+                continue;
+            }
             let (x, z) = (&self.cities[i], &self.cities[j]);
             let (p, q) = (&self.living.places[i], &self.living.places[j]);
             let gap = (x.culture - z.culture).abs();
@@ -597,7 +917,8 @@ impl Sim {
             let feud = self.politics.courts[i]
                 .feud(j, y)
                 .max(self.politics.courts[j].feud(i, y));
-            let affinity = 0.50 - gap
+            let affinity = 0.50 - gap + self.realms.affinity(a, b, y)
+                - self.front.memory_effect(a, b, y)
                 + if p.creed == q.creed { 0.23 } else { 0. }
                 + 0.25 * (p.leader.traits[3] + q.leader.traits[3] - 1.)
                 + (x.trade + z.trade).min(0.18)
@@ -608,6 +929,23 @@ impl Sim {
                 } else {
                     0.
                 };
+            let border = neighbor.is_some_and(|n| n.border);
+            let affinity = match neighbor {
+                Some(n) if !routed && !n.border => affinity * 0.35 + n.influence,
+                Some(n) => affinity + n.influence,
+                None => affinity,
+            };
+            let access = neighbor
+                .map_or(0., |n| n.journey.as_ref().map_or(0.2, |j| j.contact))
+                .max(exchange.get(&[a, b]).copied().unwrap_or(0.));
+            // Radio can carry messages past an obstacle, never ships or soldiers.
+            let radio = x.tech.contains(&22) && z.tech.contains(&22);
+            let access = if radio {
+                access.max(0.9)
+            } else {
+                access.max(0.15)
+            };
+            let affinity = affinity * access;
             let trust = (old + (affinity * 34.) as i16).clamp(-100, 100);
             if let Some(t) = self.diplomacy.ties.get_mut(&[a, b]) {
                 t.trust = trust;
@@ -643,7 +981,14 @@ impl Sim {
             let roll = rand01(&mut self.rng);
             let (senior, junior) = if x.n >= z.n { (a, b) } else { (b, a) };
             let unequal = x.n.max(z.n) > x.n.min(z.n) * 5;
-            if unequal && roll < 0.10 && self.diplomacy.can_rule(senior, junior) {
+            let pressure = if border {
+                0.15
+            } else if !routed && neighbor.is_some() {
+                0.045
+            } else {
+                0.10
+            };
+            if unequal && roll < pressure * access && self.diplomacy.can_rule(senior, junior) {
                 let style = if trust < -15 {
                     "Puppet"
                 } else if trust > 12 {
@@ -655,7 +1000,24 @@ impl Sim {
                     senior,
                     junior,
                     style,
-                    "A much smaller neighbor accepted terms under pressure.",
+                    if border {
+                        "Pressure across the shared frontier forced concessions."
+                    } else {
+                        "A much smaller nation accepted terms under pressure."
+                    },
+                );
+            } else if let Some(n) =
+                neighbor.filter(|n| n.border && n.influence < -0.2 && trust < -14)
+            {
+                let [u, v] = n.towns;
+                self.establish(
+                    a,
+                    b,
+                    "Rivalry",
+                    &format!(
+                        "Frontier talks between {} and {} broke down.",
+                        self.cities[u].name, self.cities[v].name
+                    ),
                 );
             } else if trust < -31 || feud > 0.75 {
                 let style = if x.era().max(z.era()) >= 4 && roll < 0.62 {
@@ -686,10 +1048,17 @@ impl Sim {
                         a,
                         b,
                         style,
-                        "Trade and shared interests brought the leaders together.",
+                        if border {
+                            "The leaders negotiated across their shared frontier."
+                        } else if !routed {
+                            "The two delegations found common interests."
+                        } else {
+                            "Trade and shared interests brought the leaders together."
+                        },
                     )
                 }
             } else {
+                let since = self.diplomacy.get(a, b).map_or(y, |t| t.since);
                 self.diplomacy.ties.insert(
                     [a, b],
                     Tie {
@@ -697,7 +1066,7 @@ impl Sim {
                         b,
                         kind: "Neutral".into(),
                         trust,
-                        since: y,
+                        since,
                         until: y + 25,
                         tribute: 0.,
                     },
@@ -756,7 +1125,7 @@ impl Sim {
                     let message = format!(
                         "Year {y} · {count}/{} voted to sanction {} for attacking a member",
                         members.len(),
-                        self.cities[target].name
+                        country_name(target)
                     );
                     self.diplomacy.groups[k].resolution = message.clone();
                     for m in members {
@@ -773,6 +1142,28 @@ impl Sim {
     }
 
     pub fn align_armies(&mut self) {
+        // A town can switch allegiance mid-campaign. Its new country does
+        // not inherit a war, even if the opposing side is still foreign.
+        for w in self.wars.extract_if(.., |w| {
+            let nations = w.sides.map(|i| self.cities[i].nation);
+            nations[0] == nations[1]
+                || self
+                    .diplomacy
+                    .forces
+                    .get(&w.sides)
+                    .is_some_and(|f| f.started == w.started && [f.a, f.b] != nations)
+        }) {
+            for i in w.sides {
+                record(
+                    &mut self.events,
+                    self.year,
+                    &self.cities[i],
+                    "Peace",
+                    "Forces withdrew after a change of allegiance".into(),
+                );
+            }
+            self.living.finished.push(w);
+        }
         self.refresh_routes();
         let pairs: Vec<_> = self
             .wars
@@ -899,14 +1290,14 @@ impl Sim {
                             if proxy { "Proxy war" } else { "Coalition" },
                             format!(
                                 "{} {} {} against {}",
-                                self.cities[n].name,
+                                country_name(n),
                                 if proxy {
                                     "secretly backed"
                                 } else {
                                     "joined the coalition of"
                                 },
-                                self.cities[own].name,
-                                self.cities[[b, a][side]].name
+                                country_name(own),
+                                country_name([b, a][side])
                             ),
                         );
                     }
@@ -981,6 +1372,9 @@ impl Sim {
             }
             "Offer alliance" if !war && !pending => self.offer(a, b, "Alliance", None),
             "Declare war" if !war => {
+                if self.demilitarized(i, j) {
+                    return Err("A demilitarized zone protects this frontier".into());
+                }
                 if self
                     .wars
                     .iter()
@@ -1024,7 +1418,7 @@ impl Sim {
                         a,
                         b,
                         "League",
-                        format!("{} entered the {name}", self.cities[b].name),
+                        format!("{} entered the {name}", country_name(b)),
                     );
                 } else {
                     self.organize(vec![a, b], cmd)
@@ -1067,7 +1461,7 @@ impl Sim {
             a,
             b,
             "Divine Event",
-            format!("{} → {} · {cmd}", self.cities[a].name, self.cities[b].name),
+            format!("{} → {} · {cmd}", country_name(a), country_name(b)),
         );
         self.align_armies();
         Ok(())
@@ -1103,6 +1497,8 @@ pub async fn direct(
     }
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     s.revision += 1;
+    s.prepare_corridors();
+    s.refresh_geography();
     s.milestones();
     g.save();
     Ok(Json(json!({"ok":true})))
@@ -1131,8 +1527,192 @@ mod tests {
         s
     }
     #[test]
+    fn country_names_are_stable_unique_and_distinct_from_towns() {
+        let names: BTreeSet<_> = (0..2048).map(country_name).collect();
+        assert_eq!(names.len(), 2048);
+        let s = start();
+        for c in &s.cities {
+            assert!(!names.contains(&c.name));
+        }
+        assert_eq!(country_name(0), "Alderia");
+        assert_eq!(country_name(6), "Garamor");
+    }
+
+    #[test]
+    fn the_founder_keeps_the_seat_until_lost_and_can_return() {
+        let mut s = start();
+        s.cities[2].nation = 0;
+        s.cities[3].nation = 0;
+        s.cities[3].n = 10000;
+        let nation = |s: &Sim| s.diplomacy_report()["nations"][0].clone();
+        let first = nation(&s);
+        assert_eq!(first["capital"], 0);
+        assert_eq!(first["cities"], 3);
+        assert_eq!(first["name"], country_name(0));
+        s.cities[0].nation = 1;
+        let displaced = nation(&s);
+        assert_eq!(displaced["capital"], 3);
+        assert_eq!(displaced["name"], first["name"]);
+        assert!(s.act("Rebellion", s.cities[3].tile).is_err());
+        s.diplomatic_command("Alliance", 0, 1).unwrap();
+        assert!(s.events.iter().any(|e| e.tile == s.cities[3].tile
+            && e.kind == "Treaty"
+            && e.text.contains(&country_name(0))
+            && e.text.contains(&country_name(1))));
+        // A peace offer made before the fall cannot cede the new capital.
+        s.settle(0, 1, Some(3), "Peace");
+        assert_eq!(s.cities[3].nation, 0);
+        s.act("Rebellion", s.cities[0].tile).unwrap();
+        assert_eq!(nation(&s), first);
+        s.cities[0].n = 0;
+        s.cities[3].n = s.cities[2].n;
+        assert_eq!(s.capital_of(0), Some(2));
+        assert_eq!(nation(&s)["capital"], 2);
+        s.cities[2].n = 0;
+        s.cities[3].n = 120;
+        s.tick();
+        assert_eq!(s.cities[3].nation, 0);
+        assert_eq!(s.capital_of(0), Some(3));
+    }
+
+    #[test]
+    fn a_breakaway_town_takes_a_country_name_but_does_not_inherit_a_war() {
+        let mut s = start();
+        s.cities[2].nation = 0;
+        let tile = s.cities[2].tile;
+        s.act("Conflict with 1", tile).unwrap();
+        assert_eq!(s.wars.len(), 1);
+        s.act("Rebellion", tile).unwrap();
+        assert_eq!(s.capital_of(2), Some(2));
+        assert!(s.wars.is_empty());
+        assert_eq!(s.living.finished.len(), 1);
+        assert!(s.events.iter().any(|e| e.kind == "Revolt"
+            && e.text.contains(&country_name(2))
+            && e.text.contains(&country_name(0))));
+    }
+
+    // Place a pair on opposite sides of the longitude seam.
+    fn frontier(km: f64) -> Sim {
+        let mut s = Sim::new(721);
+        for c in &mut s.cities[2..] {
+            c.n = 0;
+        }
+        for (i, sign) in [(0, -1.), (1, 1.)] {
+            let t = std::f64::consts::PI - km / (2. * EARTH_KM);
+            let other = s.cities[1 - i].tile;
+            let tile = &mut s.tiles[s.cities[i].tile];
+            tile.p = [t.cos(), 0., sign * t.sin()];
+            tile.near = vec![other];
+            tile.h = 150.;
+            tile.river = false;
+            s.living.places[i].infrastructure = 0.85;
+            s.cities[i].culture = 0.;
+            s.living.places[i].creed = "River".into();
+        }
+        s.events.clear();
+        s
+    }
+
+    #[test]
+    fn proximity_works_before_trade_and_tracks_the_nearest_living_towns() {
+        let mut s = frontier(140.);
+        assert!(s.routes.is_empty() && s.diplomacy.ties.is_empty());
+        let rng = s.rng;
+        let report = s.diplomacy_report();
+        let n = &report["neighbors"][0];
+        assert_eq!(n["towns"], json!([0, 1]));
+        assert_eq!(n["km"], 140);
+        assert_eq!(n["border"], true);
+        assert_eq!(s.diplomacy_report(), report);
+        assert!(s.events.is_empty() && s.rng == rng);
+        // Distant capitals on either side with the two frontier settlements
+        // belonging to the opposite nation from their index order.
+        for i in 2..4 {
+            s.cities[i].n = 2000;
+            s.cities[i].nation = i;
+            s.tiles[s.cities[i].tile].p = [0., if i == 2 { 1. } else { -1. }, 0.];
+        }
+        s.cities[0].nation = 3;
+        s.cities[1].nation = 2;
+        let neighbors = s.neighbors();
+        assert_eq!(neighbors.len(), 1);
+        assert_eq!(neighbors[&[2, 3]].towns, [1, 0]);
+        s.cities[0].nation = 2;
+        assert!(s.neighbors().is_empty());
+        s.cities[0].nation = 3;
+        s.cities[0].n = 0;
+        assert!(s.neighbors().is_empty());
+    }
+
+    #[test]
+    fn nearby_clans_have_weaker_contact_and_distant_islands_stay_out_of_reach() {
+        let mut s = frontier(140.);
+        let close = s.neighbors()[&[0, 1]].trust;
+        s.cities[0].damage = 1.;
+        s.cities[1].damage = 1.;
+        let near = s.neighbors();
+        assert!(!near[&[0, 1]].border);
+        assert!(near[&[0, 1]].trust > 0 && near[&[0, 1]].trust < close);
+        let mut s = frontier(310.);
+        s.congress();
+        assert!(s.neighbors().is_empty() && s.diplomacy.ties.is_empty() && s.events.is_empty());
+        s.cities[1].tech.insert(16);
+        assert!(!s.neighbors()[&[0, 1]].border);
+        assert!(frontier(1500.).neighbors().is_empty());
+    }
+
+    #[test]
+    fn peaceful_frontiers_reach_agreements_without_routes_or_radio() {
+        let mut s = frontier(140.);
+        s.year = 10;
+        s.rng = 0;
+        s.congress();
+        assert!(s.diplomacy.protected(0, 1));
+        assert_eq!(s.neighbors()[&[0, 1]].trust, s.diplomacy.trust(0, 1));
+        assert!(s
+            .events
+            .iter()
+            .any(|e| e.kind == "Treaty" && e.text.contains("frontier")));
+        assert!(s.routes.is_empty() && s.wars.is_empty());
+    }
+
+    #[test]
+    fn frontier_disputes_can_escalate_but_truces_block_new_wars() {
+        let mut s = frontier(140.);
+        s.cities[1].culture = 1.;
+        s.cities[1].claim = 70;
+        s.cities[1].food = 0.3;
+        s.year = 10;
+        s.congress();
+        assert_eq!(s.diplomacy.get(0, 1).unwrap().kind, "Rivalry");
+        assert!(s.events.iter().all(|e| e.kind != "Betrayal"));
+        s.year = 20;
+        s.rng = 0;
+        s.congress();
+        assert_eq!(s.wars[0].sides, [1, 0]);
+        assert_eq!(s.events.iter().filter(|e| e.kind == "War").count(), 2);
+        s.diplomatic_command("Mediate", 0, 1).unwrap();
+        s.year = 40;
+        s.rng = 0;
+        s.congress();
+        assert!(s.wars.is_empty());
+        assert_eq!(s.diplomacy.get(0, 1).unwrap().kind, "Truce");
+    }
+
+    #[test]
     fn defenders_mobilize_and_proxies_fund() {
         let mut s = start();
+        s.cities[1].tile = s.tiles[s.cities[0].tile].near[0];
+        s.tiles[s.cities[1].tile].h = 150.;
+        let donor = s.tiles[s.cities[1].tile]
+            .near
+            .iter()
+            .copied()
+            .find(|&v| v != s.cities[0].tile)
+            .unwrap();
+        s.cities[2].tile = donor;
+        s.tiles[donor].h = 120.;
+        s.prepare_corridors();
         s.diplomatic_command("Alliance", 1, 2).unwrap();
         s.diplomatic_command("Secret pact", 1, 3).unwrap();
         s.diplomatic_command("Cold war", 0, 4).unwrap();
@@ -1144,7 +1724,22 @@ mod tests {
         s.year = 2;
         s.campaigns();
         let w = &s.wars[0];
-        assert!(w.reinforcements[1] > 0);
+        assert_eq!(w.reinforcements[1], 0);
+        let column = s
+            .service
+            .trains
+            .columns
+            .iter()
+            .find(|c| c.from == 2)
+            .unwrap();
+        assert!(column.due > 2);
+        assert_eq!(s.cities[2].n, 3000);
+        let expected = column.count;
+        s.year = column.due;
+        s.campaigns();
+        let w = &s.wars[0];
+        assert_eq!(w.reinforcements[1], expected);
+        assert!(expected > 0);
         assert_eq!(s.population() + w.losses.iter().sum::<u64>(), count);
         assert!(s.cities[2].n < 3000 && s.cities[3].wealth < 100. && s.cities[4].wealth < 100.);
         assert!(s.report(w)["coalition"]["aid"][1].as_f64().unwrap() > 0.);
@@ -1176,6 +1771,11 @@ mod tests {
     fn wars_and_sanctions_close_provincial_routes_and_recall_cargo_once() {
         for action in ["Declare war", "Sanctions", "Blockade"] {
             let mut s = start();
+            // All three trading provinces are connected by land.
+            for k in 2..4 {
+                s.cities[k].tile = s.tiles[s.cities[0].tile].near[k - 2];
+                s.tiles[s.cities[k].tile].h = 150.;
+            }
             s.cities[2].nation = 1;
             s.cities[3].nation = 0;
             s.systems.towns[2].pact_until = 100;
@@ -1298,5 +1898,37 @@ mod tests {
         s.settle(0, 4, Some(3), "Terms accepted.");
         assert_eq!(s.cities[3].nation, 4);
         assert!(s.diplomacy.offers.is_empty() && s.wars.is_empty());
+    }
+    #[test]
+    fn limited_search_keeps_every_frontier_and_either_sides_best_contacts() {
+        let mut s = Sim::new(721);
+        // Distinct nearby nations, some with multiple competing routes.
+        let start = s.cities[0].tile;
+        let mut sites = vec![start];
+        for at in 0..10 {
+            for &k in &s.tiles[sites[at]].near {
+                if !sites.contains(&k) {
+                    sites.push(k);
+                }
+            }
+        }
+        for (i, c) in s.cities.iter_mut().enumerate() {
+            c.tile = sites[i];
+            c.nation = i % 12;
+            c.n = 65000;
+            c.tech.extend([3, 16, 22]);
+            s.tiles[c.tile].h = if i % 4 == 0 { 1750. } else { 120. };
+        }
+        s.prepare_corridors();
+        for control in [Control::default(), s.control()] {
+            let ranked = s.rank_contacts(&control, true);
+            s.navigation.get_mut().invalidate();
+            let all = s.rank_contacts(&control, false);
+            assert!(ranked.len() > 10);
+            assert_eq!(
+                serde_json::to_value(ranked.into_values().collect::<Vec<_>>()).unwrap(),
+                serde_json::to_value(all.into_values().collect::<Vec<_>>()).unwrap()
+            );
+        }
     }
 }

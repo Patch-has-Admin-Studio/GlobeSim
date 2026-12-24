@@ -260,8 +260,46 @@ body:not(.dip-web-on) .dip-chart-title {
   }
 }
 
+.tag > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tag.capital {
+  border-color: #edbf7380;
+  background: #0a1928ec;
+}
+.tag.capital span:first-child::before {
+  content: "★ ";
+  color: #ffdc8f;
+}
+.tag.capital .tag-country {
+  color: #c1d6e9;
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  line-height: 1.25;
+}
+.tag.capital:is(.focus-capital, :hover, :focus-visible) {
   color: #ffdf9f;
   background: #29241a;
   border-color: #edbf73;
+}
+.place-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 4px 0 14px;
+}
+.place-heading h2 {
+  margin: 0;
+}
+.capital-badge,
+.capital-link {
+  font-size: 12px;
+  color: #ffdf9f;
+  border: 1px solid #edbf7359;
+  background: #29241a;
+  border-radius: 8px;
+  padding: 5px 8px;
 }

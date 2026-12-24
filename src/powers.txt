@@ -1,0 +1,72 @@
+Terrain|Raise|region|Permanent|Raise the ground 500 m. New land can support settlements.
+Terrain|Lower|region|Permanent|Lower the ground 500 m. Submerging a town kills its residents.
+Terrain|River|region|Permanent|Create a river and raise rainfall by up to 30 points. Changes crossings and growing conditions.
+Terrain|Ore|region|Immediate|Maximize local ore quality. Add 18,000 ore to an inhabited region.
+Terrain|Forest|region|Immediate|Restore local canopy to full biomass. Future harvesting can reduce it.
+Terrain|Wildlife|region|Immediate|Restore local prey to full biomass.
+Terrain|Island|region|Permanent|Raise land within roughly 242 km, with the highest ground at the center.
+Terrain|Continent|region|Permanent|Raise land within roughly 924 km. This can interrupt sea routes.
+Terrain|Lake|region|Permanent|Set terrain within roughly 153 km to 55 m below sea level. Drown towns inside the lake.
+Terrain|Wild herds|region|Immediate|Restore prey in nearby regions and repopulate wildlife.
+Terrain|Sanctuary forest|region|Immediate|Restore canopy and raise rainfall around this location.
+Frontier|People|region|Immediate|Found an independent band of 64 on empty land, or add 100 residents to a town.
+Frontier|Beacon|region|Immediate|Found an independent community of 450 on empty land, or add 100 residents to a town.
+Frontier|Guide migration|route|Immediate|Transfer one tenth of this town, up to 2,400 people, to a connected settlement. The origin keeps at least 64. No new population is created.
+Frontier|Sponsor frontier|town|Next eligible survey|Spend one treasury unit to give the next rural project priority and stronger initial control.
+Frontier|Mediate claim|town|Immediate|Resolve an open resource dispute in this country and seek a non-aggression agreement. End war first.
+Frontier|Safe passage|foreign|50 years|Replace this visitor’s transit rule with toll-free civilian access. Military permission remains separate.
+Frontier|Reveal iron|town|Immediate|Add 18,000 local ore reserves and maximize local ore quality.
+Frontier|Protect|town|100 years|End local fighting and grant food protection and peace. Existing timers are replaced.
+Knowledge|Eureka|town|Immediate|Grant one discovery in the local research direction.
+Knowledge|Evolution|town|Permanent|Increase adaptation bias by 0.005 for future generations.
+Knowledge|Coastal traits|town|Immediate|Increase diving, swimming and salt tolerance by up to ten points.
+Knowledge|Plains traits|town|Immediate|Increase drought tolerance, stamina and foraging by up to ten points.
+Knowledge|Alpine traits|town|Immediate|Increase thin-air adaptation, cold tolerance and climbing by up to ten points.
+Knowledge|Open science|town|100 annual updates|Share findings with research partners. Replaces secrecy policy.
+Knowledge|Seal research|town|100 annual updates|Prevent research exchange. Replaces open science.
+Knowledge|Retrain workers|town|50 annual updates|Help workers adapt to automation.
+Knowledge|Resupply|town|20 annual updates|Support inhabited space outposts. Requires at least one off-world population.
+Relief|Sanctuary|town|50 years|End local fighting, restore damage, set food to 150% and grant peace for at least 50 years.
+Relief|Bless harvest|town|20 years|Add food equal to five times the square root of population. Replace the harvest protection timer.
+Relief|Free trade|town|50 years|Waive ordinary tariffs on eligible trade routes. Does not bypass sanctions.
+Relief|Transit network|town|80 years|Support local commuting and reduce congestion losses.
+Relief|Open markets|town|25-year mandate|Lift the embargo and remove the local toll. Replaces the current mandate.
+Relief|Nature reserve|region|100 years|Reduce fishing and logging pressure to help local species recover.
+Relief|Rewild|region|Immediate|Restore each local wildlife population to at least 28% biomass, including extinct populations.
+Relief|Reconstruction|town|Up to 25 years|Fund repairs from local timber and treasury while available. Replaces the current mandate.
+Relief|Restore ruins|town|Immediate|Restore infrastructure and clear damage and scars in a living town. Does not resurrect extinct towns.
+Faith & politics|Prophet|town|Immediate|Add ten faith, change culture and found a local creed.
+Faith & politics|Rival house|town|Immediate|Open a succession conspiracy if none is active.
+Faith & politics|Expose plot|town|Immediate|End the active conspiracy and cut graft by 40%.
+Faith & politics|Back reform|town|Immediate|Add up to 36 points of reform support and eight points of grievance.
+Faith & politics|Amnesty|town|Immediate|Clear the local feud and reduce resistance by 75% and grievance by 70%.
+Faith & politics|Vision|town|Immediate|Establish a new local creed and add twelve faith.
+Faith & politics|Miracle|town|Immediate|Repair damage and maximize devotion and trust.
+Faith & politics|Sacred site|town|Permanent|Designate a sacred place. Religious divisions may increase tensions.
+Faith & politics|Relic|town|Immediate|Replace the town heirloom with a named relic and set its culture value to one.
+Faith & politics|Unify|town|50 years|Clear grievances, maximize trust and set local peace for 50 years.
+Faith & politics|Election|town|Next year|Switch the town to a republic and schedule a leadership change.
+Faith & politics|Crown heir|town|Immediate|Install a hereditary town government and begin succession now.
+Diplomacy|Ceasefire|town|100 years|End local wars and set a 100-year peace timer.
+Diplomacy|Conflict|town|Immediate|Start a war with the nearest available foreign settlement. Clears both towns’ peace timers.
+Diplomacy|Blockade|town|30 years|Set local trade to zero and recall bulk shipments. Smuggling may still occur.
+Diplomacy|Rebellion|town|Immediate|Break a province away from its country, end occupation and press a claim for 50 years. Cannot target a capital.
+Diplomacy|Rival claim|town|80 years|Increase territorial friction and cancel local peace. War is possible.
+Military|Fortify|town|Until replaced|Maximize fortifications and order a defensive posture.
+Military|Flank|town|Until replaced|Shift one eighth of the center toward the left each combat year.
+Military|Right flank|town|Until replaced|Shift one eighth of the center toward the right each combat year.
+Military|Reinforce center|town|Until replaced|Move one sixth of each flank into the center each combat year.
+Military|Balanced|town|Until replaced|End transfers between the three command groups.
+Military|Retreat|town|Until replaced|Give ground and reduce casualties during withdrawal.
+Military|Rally|town|Until replaced|Maximize drill and order a rally.
+Military|Sabotage bridge|town|8 years of bridge damage|Damage connected bridges, reduce infrastructure to 9%, stop local trade and increase grievances.
+Catastrophes|Meteor|region|Immediate|Lower nearby ground by up to 975 m. Lose 65% of residents in affected towns or all if submerged.
+Catastrophes|Volcano|region|Immediate|Raise nearby land by up to 4,300 m and kill 65% of residents in affected towns.
+Catastrophes|Earthquake|region|Immediate|Strike nearby settlements. Kill 32% of residents and damage their towns.
+Catastrophes|Tsunami|region|Immediate|Strike nearby coastal towns. Kill 46% of residents there and damage the ecosystem.
+Catastrophes|Drought|town|Immediate|Cause 10–66% loss of population and wealth, damage buildings and shock local wildlife.
+Catastrophes|Hurricane|town|Immediate|Cause 10–66% loss of population and wealth, damage buildings and shock local wildlife.
+Catastrophes|Tornado|town|Immediate|Cause 10–66% loss of population and wealth and damage buildings.
+Catastrophes|Flood|town|Immediate|Cause 10–66% loss of population and wealth, damage buildings and shock local wildlife.
+Catastrophes|Blight|town|Immediate|Cause 10–66% loss of population and wealth, damage buildings and shock local wildlife.
+Catastrophes|Plague|town|Immediate|Cause 10–66% loss of population and wealth and damage buildings.

@@ -5,38 +5,47 @@ import {
   drawRoads,
   zoneLots,
 } from "./urban.js";
+import { UNIT, localProfile } from "./region.js";
 import { parcels, reserved } from "./industry.js";
 import { siteWorks, wardAt } from "./streets.js";
 import { foliage, beach, meadows } from "./nature.js";
 import { forms, builder, heritage } from "./architecture.js";
 import { activity, structures } from "./activity.js";
-import { surfaceTexture } from "./sky.js";
+import { surfaceTexture, seasons } from "./sky.js";
+import { countryside, approachMeshes } from "./countryside.js";
+import { flag, monument } from "./landmarks.js";
+import { works, rubble } from "./recovery.js";
 import * as T from "./vendor/three.module.js";
 import { landscape } from "./landscape.js";
 export function city(detail, c, anchor, q) {
-  let seed = (c?.tile ?? 10) + 421;
+  let seed = (c?.tile ?? detail.ruin?.tile ?? 10) + 421;
   const rand = () =>
     (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
   const root = new T.Group();
   root.position.copy(anchor);
   root.quaternion.copy(q);
-  root.scale.setScalar(0.000004);
+  root.scale.setScalar(UNIT);
   const meshes = new Map();
   const mobile =
     globalThis.matchMedia?.("(pointer: coarse)")?.matches ||
     globalThis.navigator?.maxTouchPoints > 1;
+  root.userData.mobile = mobile;
+  root.userData.effects = [];
+  seasons(root, detail, c);
+  const jobs = works(root, detail.life?.town);
   // Share the transform scratch object across all instanced parts.
   const obj = new T.Object3D();
   const shapes = {
-    ...forms(),
-    broad: foliage(false),
-    pine: foliage(true),
+    ...forms(mobile),
+    broad: foliage(false, mobile),
+    pine: foliage(true, mobile),
     box: new T.BoxGeometry(),
     cone: new T.ConeGeometry(0.71, 1, 4).rotateY(Math.PI / 4),
     tree: new T.ConeGeometry(0.55, 1, 7),
+    crown: new T.IcosahedronGeometry(0.57, 0),
     rock: new T.DodecahedronGeometry(0.6),
-    round: new T.CylinderGeometry(0.46, 0.5, 1, 12),
-    thatch: new T.ConeGeometry(0.62, 1, 12),
+    round: new T.CylinderGeometry(0.46, 0.5, 1, mobile ? 8 : 12),
+    thatch: new T.ConeGeometry(0.62, 1, mobile ? 9 : 12),
   };
   function add(type, x, y, z, w, h, d, color, angle = 0, roll = 0) {
     obj.position.set(x, y, z);
@@ -44,7 +53,7 @@ export function city(detail, c, anchor, q) {
     obj.scale.set(w, h, d);
     obj.updateMatrix();
     if (!meshes.has(type)) meshes.set(type, []);
-    meshes.get(type).push([obj.matrix.clone(), color]);
+    meshes.get(type).push([obj.matrix.clone(), color, jobs.current()]);
   }
   const box = (...args) => add("box", ...args);
   const t = detail.tile,
@@ -61,110 +70,63 @@ export function city(detail, c, anchor, q) {
       0;
     return () => (s = (Math.imul(1664525, s) + 1013904223) >>> 0) / 4294967296;
   }
+  // Tall residential buildings house more people per lot. Leave space for
+  // growth, but keep roads and industrial yards close to the built district.
+  const buildingCount = n
+    ? detail.city.district.counts.reduce((a, b) => a + b, 0)
+    : 0;
   const blocks = n
-    ? Math.min(mobile ? 7 : 13, Math.max(1, Math.ceil(Math.sqrt(n / 240))))
+    ? Math.min(
+        mobile ? 7 : 13,
+        Math.ceil(Math.sqrt(n / 240)),
+        Math.max(
+          detail.isCapital ? 2 : 1,
+          Math.ceil(Math.sqrt(buildingCount / 21)),
+        ),
+      )
     : 0;
   const extent = blocks * 12 + 6,
     coast = detail.zone === "Coast";
+  const profileMap = (root.userData.region = localProfile(detail, !!n, extent));
+  const { shore } = profileMap;
   const sites = (root.userData.sites = parcels(c, detail, extent));
-  const ground =
-    t.h <= 0
-      ? 0x186886
-      : detail.temp < 0
-        ? 0xbec8c5
-        : t.rain < 0.25
-          ? 0xb0915d
-          : t.forest > 0.6
-            ? 0x445c35
-            : 0x7f854b;
-  if (n || t.h <= 0)
-    for (let i = -14; i <= 14; i++)
-      for (let j = -14; j <= 14; j++) {
-        const x = i * 16,
-          z = j * 16;
-        const farm =
-          n > 500 &&
-          Math.max(Math.abs(x), Math.abs(z)) > extent + 10 &&
-          rand() < 0.5;
-        const ocean = coast && z > extent + 20;
-        let col = new T.Color(
-          ocean
-            ? 0x216b80
-            : farm
-              ? [0x87944c, 0x9c994f, 0x637c43, 0xb1a562][Math.floor(rand() * 4)]
-              : ground,
-        );
-        col.multiplyScalar(0.87 + 0.2 * rand());
-        box(x, -1, z, 16.01, 2, 16.01, col);
-        if (reserved(sites, x, z, 10)) continue;
-        if (farm && !ocean) {
-          for (let k = 0; k < 12; k++)
-            box(
-              x - 7 + k * 1.24,
-              0.025,
-              z,
-              0.38,
-              0.05,
-              15,
-              col.clone().multiplyScalar(0.78),
-            );
-        } else if (
-          !ocean &&
-          t.h > 0 &&
-          Math.max(Math.abs(x), Math.abs(z)) > extent + 10
-        ) {
-          for (let k = 0; k < Math.floor(t.forest * (mobile ? 10 : 34)); k++) {
-            const px = x + rand() * 16 - 8,
-              pz = z + rand() * 16 - 8,
-              h = 0.4 + rand() * 1.3;
-            box(px, h * 0.23, pz, 0.09, h * 0.46, 0.09, 0x473526);
-            add(
-              "tree",
-              px,
-              h * 0.76,
-              pz,
-              h * 0.55,
-              h,
-              h * 0.55,
-              rand() > 0.5 ? 0x254a32 : 0x365838,
-            );
-          }
-          if (t.h > 1800 && rand() < 0.6)
-            add("rock", x, 0, z, 16, rand() * 20, 18, 0x77756d);
-        }
-      }
   if (!n) landscape(root, detail, rand, add);
-  else if (t.river) {
-    for (let i = -240; i <= 240; i++) {
-      const x =
-        -(n < 500 ? 10 : extent + 7) +
-        Math.sin(i * 0.061) * 2.6 +
-        Math.sin(i * 0.22) * 0.63;
-      box(x, 0.05, i, 3.6, 0.12, 1.2, 0x74a896);
-      box(x, 0.08, i, 2.9, 0.14, 1.2, 0x317f90);
-    }
-  }
+  else countryside(root, c, detail, extent, add, rand, mobile);
   if (n && detail.city.district.level === 0) {
     const district = detail.city.district;
     root.userData.lots = [];
-    const shore = (x) =>
-      9 + Math.sin(x * 0.33) * 1.6 + Math.cos(x * 0.63) * 0.5;
     const mountain = detail.zone === "Highlands";
-    if (coast) beach(root, shore);
+
     meadows(root, t, coast ? shore : () => 100, mountain, rand, add);
     for (let i = 0; i < (mobile ? 750 : 1700); i++) {
       const x = rand() * 52 - 26,
         z = rand() * 49 - 25,
         r = Math.hypot(x, z);
       if (coast && z > shore(x) - 1) continue;
-      if (r < 8 || reserved(sites, x, z, 1)) continue;
+      if (
+        r < 8 ||
+        reserved(sites, x, z, 1) ||
+        Math.abs(x - root.userData.river(z)) < 2.72
+      )
+        continue;
       const h = 1.1 + rand() * 2.6;
       if (rand() < t.forest + 0.16) {
         add("round", x, h * 0.24, z, 0.13, h * 0.48, 0.13, 0x4b3524);
         const tone = new T.Color(
           rand() > 0.5 ? 0x254838 : 0x456037,
         ).multiplyScalar(0.8 + rand() * 0.47);
-        if (mountain || detail.temp < 10) {
+        if (mobile && r > 17)
+          add(
+            mountain || detail.temp < 10 ? "tree" : "crown",
+            x,
+            h * 0.72,
+            z,
+            h * 0.65,
+            h,
+            h * 0.65,
+            tone,
+          );
+        else if (mountain || detail.temp < 10) {
           for (let l = 0; l < 3; l++)
             add(
               "pine",
@@ -193,8 +155,15 @@ export function city(detail, c, anchor, q) {
     for (const k of [3, 0, 4]) {
       const count = district.counts[k],
         shown = Math.min(count, k === 3 ? 1 : k === 0 ? 17 : 5);
-      for (let i = 0; i < shown; i++)
-        lots.push({ k, unitScale: Math.ceil(count / shown) });
+      for (let i = 0; i < shown; i++) {
+        const scale = Math.ceil(count / shown);
+        const added = detail.life?.town.added?.[k] ?? 0;
+        lots.push({
+          k,
+          unitScale: scale,
+          building: shown - i <= Math.ceil(added / scale),
+        });
+      }
     }
     for (const [k, staff] of (c.work || []).entries())
       if (staff) lots.push({ k: k + 8, unitScale: 1 });
@@ -236,7 +205,17 @@ export function city(detail, c, anchor, q) {
         size * 1.04,
         0x5f5038,
       );
+      if (
+        !lot.building &&
+        k !== 3 &&
+        generator(5000 + i)() < (c.damage || 0) * 0.49
+      ) {
+        rubble(add, lot, random);
+        return;
+      }
+      jobs.begin(lot);
       build(lot, size, k === 3 ? 0 : angle + Math.PI, random);
+      jobs.end();
     });
     if (!detail.life)
       for (let i = 0; i < Math.min(n, 45); i++) {
@@ -250,9 +229,36 @@ export function city(detail, c, anchor, q) {
   } else if (n) {
     const form = urbanPlan(c, detail, blocks);
     const { map, lots } = form;
+    // Trade and other towns in the realm bring their own pigments and
+    // gables. Builders adapt them to the host's site, materials and era.
+    const influences = (detail.influences ?? []).slice(0, 3).map((neighbor) => {
+      const donor = neighbor.district;
+      const local = detail.city.district;
+      const district = {
+        ...local,
+        roof: donor?.roof ?? neighbor.roof ?? local.roof,
+        tint:
+          donor?.tint ?? Math.abs(Math.floor((neighbor.culture ?? 0) * 7) % 6),
+      };
+      const mixed = heritage(
+        { ...neighbor, era: c.era },
+        { ...detail, city: { ...detail.city, district } },
+      );
+      return { build: builder(add, mixed), origin: neighbor.name };
+    });
     root.userData.streetMap = map;
-    drawRoads(form, modern, box);
-    drawParks(form, add, detail);
+    drawRoads(
+      form,
+      modern && detail.road !== false,
+      box,
+      root.userData.approaches,
+    );
+    approachMeshes(root.userData.approaches, modern, box);
+    const plaza =
+      detail.isCapital && detail.realm?.colors?.length === 3
+        ? (x, z) => monument(root, x, z, add, profile, detail.realm)
+        : null;
+    drawParks(form, add, detail, plaza);
     const historic = modern
       ? builder(add, {
           ...profile,
@@ -277,7 +283,7 @@ export function city(detail, c, anchor, q) {
     }
     const district = detail.city.district,
       types = [];
-    const raw = district.counts.reduce((a, b) => a + b, 0);
+    const raw = buildingCount;
     const count = Math.min(raw, lots.length);
     root.userData.lots = [];
     // Spread working facilities through the city without inventing extra instances.
@@ -302,6 +308,7 @@ export function city(detail, c, anchor, q) {
       types,
       lots,
       root,
+      urban: form.urban,
       box: furniture,
       add,
       extent,
@@ -319,6 +326,7 @@ export function city(detail, c, anchor, q) {
     // Allocate visible construction from the newest lots inward. Protect
     // long-established public buildings when only a few are being added.
     const remainingVisible = shown.slice();
+    let restored = detail.life?.town.restored || 0;
     for (const [i, address] of lots.entries()) {
       const { x, z, street, yaw } = layoutLot(form, address);
       const k = types[i],
@@ -333,9 +341,14 @@ export function city(detail, c, anchor, q) {
       const m = detail.life?.town;
       const ward = wardAt(x, z);
       lot.ward = ward;
-      if (m && k < 8)
+      if (m && k < 8) {
         lot.building =
           --remainingVisible[k] < Math.ceil(m.added[k] / lot.unitScale);
+        if (lot.building && restored > 0) {
+          lot.rebuilding = true;
+          restored -= lot.unitScale;
+        }
+      }
       root.userData.lots.push(lot);
       box(
         x,
@@ -351,20 +364,8 @@ export function city(detail, c, anchor, q) {
             : [0xa58e69, 0x987b5f, 0x928573, 0x9d825e][ward],
         yaw - street[2],
       );
-      if (random() < (c.damage || 0) * 0.49) {
-        for (let j = 0; j < 9; j++)
-          add(
-            "rock",
-            x + random() * 2 - 1,
-            0.24,
-            z + random() * 2 - 1,
-            0.6,
-            0.25 + random(),
-            0.57,
-            0x574e46,
-          );
-        lot.ruin = true;
-        lot.height = 1;
+      if (random() < (c.damage || 0) * 0.49 && !lot.building) {
+        rubble(add, lot, random);
         continue;
       }
       const income = m?.incomes[ward] ?? 1;
@@ -373,7 +374,18 @@ export function city(detail, c, anchor, q) {
         Math.hypot(x, z) < 13 &&
         [0, 3, 6, 9].includes(k) &&
         !lot.building;
-      const construct = lot.historic ? historic : build;
+      let construct = lot.historic ? historic : build;
+      if (!lot.historic && k === 0 && influences.length) {
+        const block =
+          Math.floor(address.gx / 12) + Math.floor(address.gz / 12) * 128;
+        const patch = generator(block + 10000);
+        if (generator(i + 50000)() < (patch() < 0.31 ? 0.57 : 0.14)) {
+          const guest = influences[Math.floor(patch() * influences.length)];
+          construct = guest.build;
+          lot.influence = guest.origin;
+        }
+      }
+      jobs.begin(lot);
       construct(
         lot,
         k === 0
@@ -382,6 +394,7 @@ export function city(detail, c, anchor, q) {
         yaw,
         random,
       );
+      jobs.end();
       if (k === 0 && m && income > m.incomes.reduce((a, b) => a + b) / 4) {
         box(x + 1.25, 0.32, z, 0.18, 0.61, 1.96, 0x466c3d);
         box(x, 0.15, z + 1.3, 1.25, 0.14, 0.17, 0xe4dab9);
@@ -397,7 +410,16 @@ export function city(detail, c, anchor, q) {
         box(0, 1, sign * extent, extent * 2, 2, 0.8, 0x948b7e);
       }
   }
-  if (n) siteWorks(root, c, detail, extent, box, add);
+  if (n && coast) beach(root, (x) => shore(x) - 1.35);
+  if (n) {
+    const intact = root.userData.lots.filter((l) => !l.ruin);
+    const seat =
+      intact.find((l) => l.k === 11) ??
+      intact.find((l) => l.k === 3) ??
+      intact.find((l) => l.k === 0);
+    flag(root, detail.realm, seat, detail.isCapital, add);
+    siteWorks(root, c, detail, extent, box, add, jobs);
+  }
   if (root.userData.streetMap) {
     for (const site of Object.values(sites))
       if (site.inside)
@@ -415,11 +437,15 @@ export function city(detail, c, anchor, q) {
       inst.setMatrixAt(i, mat);
       inst.setColorAt(i, new T.Color(col));
     });
-    if (name === "broad" || name === "pine") {
-      inst.material.vertexColors = true;
-      root.userData.leaves = inst;
-    }
-    surfaceTexture(inst.material);
+    if (name === "broad" || name === "pine") inst.material.vertexColors = true;
+    jobs.attach(inst, rows);
+    const foliage =
+      name === "broad" || name === "crown"
+        ? 1
+        : name === "pine" || name === "tree"
+          ? 0.12
+          : 0;
+    surfaceTexture(inst.material, root.userData.season, foliage);
     inst.castShadow = true;
     inst.receiveShadow = true;
     root.add(inst);

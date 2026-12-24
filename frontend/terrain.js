@@ -1,5 +1,6 @@
 import * as T from "./vendor/three.module.js";
-import { controlShader } from "./territory.js";
+import { regionUniforms, regionShader } from "./region.js";
+import { controlShader, controlUniforms, disposeControl } from "./territory.js";
 
 // A repeated, hardware-filtered noise volume avoids eight procedural hashes per
 // octave. Reuse it when switching between historical terrain frames.
@@ -84,7 +85,7 @@ function waterways(data, view) {
     const start = new T.Vector3(...a.slice(0, 3)).multiplyScalar(radius(a[3]));
     const end = new T.Vector3(...b.slice(0, 3)).multiplyScalar(radius(b[3]));
     const bank = new T.Vector3().crossVectors(start, end).normalize();
-    const width = 0.000063 + 0.000044 * Math.log2(1 + flow[i]);
+    const width = 0.000082 + 0.000054 * Math.log2(1 + flow[i]);
     const length = b[3] <= 0 ? a[3] / (a[3] - b[3]) : 1;
     for (let j = 0; j <= steps; j++) {
       const t = j / steps,
@@ -123,10 +124,12 @@ function waterways(data, view) {
     side: T.DoubleSide,
     vertexShader: `varying vec2 bank;void main(){bank=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader: `uniform float clock,day,zoom; varying vec2 bank;void main(){
- float edge=smoothstep(.53,.98,abs(bank.x));
+ float edge=smoothstep(.37,.75,abs(bank.x));
  float current=.5+.5*sin(bank.y*26.-clock*2.+bank.x*1.7);
  vec3 river=mix(vec3(.045,.33,.45),vec3(.24,.64,.64),edge+.14*current);
- gl_FragColor=vec4(river*(.24+.76*day),.84*smoothstep(.009,.026,zoom)*(1.-smoothstep(.34,.95,zoom)));}`,
+ river=mix(river,vec3(.27,.43,.219),smoothstep(.59,.91,abs(bank.x)));
+ float opacity=.87*(1.-smoothstep(.83,1.,abs(bank.x)));
+ gl_FragColor=vec4(river*(.24+.76*day),opacity*smoothstep(.009,.026,zoom)*(1.-smoothstep(.34,.95,zoom)));}`,
   });
   m.forceSinglePass = true;
   const mesh = new T.Mesh(g, m);
@@ -135,45 +138,49 @@ function waterways(data, view) {
 }
 
 export function terrain(data, view) {
+  controlUniforms(view);
+  // A unique vertex per corner lets gl_VertexID identify both the face and
+  // the barycentric basis. Positions stay identical on opposite sides of an edge.
   const geometry = new T.BufferGeometry(),
-    pos = new Float32Array(data.points.length * 3),
-    attrs = new Float32Array(data.points.length * 4);
+    pos = new Float32Array(data.faces.length * 9),
+    attrs = new Float32Array(data.faces.length * 12);
   let i = 0,
     j = 0;
-  for (const q of data.points) {
-    const a = radius(q[3]);
-    pos[i++] = q[0] * a;
-    pos[i++] = q[1] * a;
-    pos[i++] = q[2] * a;
-    attrs[j++] = q[3];
-    attrs[j++] = q[4] / 100;
-    attrs[j++] = q[5] / 100;
-    attrs[j++] = q[6];
+  for (const face of data.faces) {
+    for (let corner = 0; corner < 3; corner++) {
+      const q = data.points[face[corner]],
+        a = radius(q[3]);
+      pos[i++] = q[0] * a;
+      pos[i++] = q[1] * a;
+      pos[i++] = q[2] * a;
+      attrs[j++] = q[3];
+      attrs[j++] = q[4] / 100;
+      attrs[j++] = q[5] / 100;
+      attrs[j++] = q[6];
+    }
   }
   geometry.setAttribute("position", new T.BufferAttribute(pos, 3));
   geometry.setAttribute("biome", new T.BufferAttribute(attrs, 4));
-  const index =
-    data.points.length >= 65535
-      ? new Uint32Array(data.faces.length * 3)
-      : new Uint16Array(data.faces.length * 3);
-  let offset = 0;
-  for (const face of data.faces) {
-    index[offset++] = face[0];
-    index[offset++] = face[1];
-    index[offset++] = face[2];
-  }
-  geometry.setIndex(new T.BufferAttribute(index, 1));
   const material = new T.ShaderMaterial({
+    transparent: true,
     uniforms: {
+      ...regionUniforms(),
       mobile: { value: false },
       ...view,
       reliefNoise: { value: densityVolume() },
     },
     vertexShader: `attribute vec4 biome; varying vec4 b; varying vec3 p;
-void main(){b=biome;p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+varying vec3 viewRay,weights;
+flat varying int faceID;
+void main(){
+ faceID=gl_VertexID/3;
+ weights=vec3(0.);
+ weights[gl_VertexID%3]=1.;
+ b=biome;p=position;viewRay=(modelViewMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*vec4(viewRay,1.);}`,
     fragmentShader: `varying vec4 b; varying vec3 p;uniform float clock,zoom,year,day;uniform bool weather;
 ${noise}
 ${controlShader}
+${regionShader}
 void main(){
 vec3 n=normalize(p),v=normalize(cameraPosition-p);
 vec3 sun=normalize(normalize(cameraPosition)+vec3(-.94,.72,.15));
@@ -187,16 +194,42 @@ float rough=mix(.5,fbm(n*460.),.16+.84*localDetail);
 float detail=zoom<.7?mix(fbm(n*4600.),.5,smoothstep(.08,.7,zoom)):.5;
 float coast=(broad-.5)*680.+(rough-.5)*250.+(detail-.5)*120.;
 float h=b.x+coast;
+// At regional scale, blend the parcel footprint into a continuous coast.
+// Beyond the settlement, return gradually to the elevation field.
+float opacity=1.;
+float shoreMix=0.;
+float shoreDist=0.;
+float habitat=0.,channel=1e5;
+if(districtMask.x>0.){
+ vec2 q=groundPoint();
+ opacity=mapOpacity(q,zoom);
+ if(opacity<.001)discard;
+ float span=length(q);
+ float fade=(1.-smoothstep(.010,.025,zoom))*(1.-smoothstep(350.,1450.,span));
+ habitat=fade;
+ channel=streamDistance(q);
+ if(districtMask.y>0.){
+   float stretch=smoothstep(200.,800.,abs(q.x));
+   float inlet=(sin(q.x*.015)+.48*sin(q.x*.038))*stretch*82.;
+   shoreDist=districtMask.y+beachOffset(q.x)+inlet-q.y;
+   shoreMix=fade;
+   h=mix(h,clamp(shoreDist*4.,-1900.,290.),fade);
+ }else if(districtMask.y<0.)h=mix(h,min(-500.,h),fade);
+ else h=mix(h,max(h,155.),fade);
+}
 float latitude=abs(n.y);
 float season=clock*.047;
 float summer=sin(season)*n.y;
 float fall=max(0.,-cos(season)*n.y);
 float temp=31.+summer*10.-53.*pow(latitude,1.65)-max(0.,h)*.006+sin(year/430.)*3.;
 float wet=clamp(b.y+(broad-.5)*.56+(rough-.5)*.23+summer*.07,0.,1.);
+temp=mix(temp,districtBiome.z+summer*10.,habitat);
+wet=mix(wet,clamp(districtBiome.x+(detail-.5)*.31,0.,1.),habitat);
 float river=smoothstep(.11,.92,b.w);
 wet=clamp(wet+.23*river,0.,1.);
 vec3 land=mix(vec3(.80,.61,.38),vec3(.42,.49,.23),smoothstep(.08,.52,wet));
 float canopy=clamp(b.z*.72+wet*.37+rough-.46,0.,1.);
+canopy=mix(canopy,clamp(districtBiome.y+(detail-.5)*1.55,0.,1.),habitat);
 vec3 forest=mix(vec3(.043,.229,.151),vec3(.57,.27,.08),fall*smoothstep(.14,.68,b.z));
 land=mix(land,forest,canopy);
 float ridge=abs(rough-.5);
@@ -204,11 +237,15 @@ land*=.68+detail*.54+ridge*.32;
 float local=1.-smoothstep(.12,.7,zoom);
 float crags=abs(fbm(n*126.+rough*.38)-.5);
 float ranges=smoothstep(650.,3100.,h);
-float relief=(.34-crags)*ranges*1.9+rough*.12+b.x*.00016;
+float spine=abs(detail-.48);
+float tributary=(1.-smoothstep(.0,.12,spine))*river*local;
+float relief=(.34-crags)*ranges*1.9+rough*.12+b.x*.00016+
+  local*(.049*detail-.082*tributary-.21*spine*ranges);
 float shade=clamp((dFdx(relief)+dFdy(relief))*mix(.68,13.,localDetail*localDetail),-.48,.41);
-land=mix(land,vec3(.396,.37,.343)+detail*.061,ranges*.90);
+land=mix(land,vec3(.396,.37,.343)+detail*.061,ranges*(.73+spine*.39));
+land=mix(land,vec3(.135,.33,.215),.26*tributary);
 land*=1.+shade*mix(.44,1.,local);
-float ice=smoothstep(3250.,4150.,h-crags*1900.+broad*1200.-summer*620.);
+float ice=smoothstep(3250.,4150.,h-crags*1900.+broad*1200.-summer*620.-spine*960.);
 land=mix(land,vec3(.865,.905,.96)*(.9+.30*shade),ice);
 float fringe=smoothstep(0.,104.,h);
 land=mix(vec3(.84,.726,.50),land,fringe);
@@ -222,7 +259,25 @@ float breaker=.5+.5*cos(h*.115-clock*1.5+rough*11.);
 float foam=smoothstep(-90.,-7.,h+breaker*18.)*smoothstep(.38,.82,breaker+detail*.21);
 sea+=vec3(.28,.32,.27)*foam*local;
 sea+=vec3(.22,.29,.30)*pow(max(0.,dot(reflect(-sun,n),v)),48.)*(.45+rough);
+// Depth grows from pale surf through a turquoise shelf to open water.
+if(shoreMix>0.){
+ float depth=max(0.,-shoreDist);
+ vec3 bay=mix(vec3(.16,.54,.56),vec3(.045,.29,.38),smoothstep(0.,65.,depth));
+ bay=mix(bay,vec3(.021,.14,.245),smoothstep(50.,430.,depth));
+ bay*=.82+.35*detail;
+ bay+=vec3(.33,.38,.32)*foam*(1.-smoothstep(0.,12.,depth));
+ sea=mix(sea,bay,shoreMix);
+ land=mix(land,mix(vec3(.79,.68,.48),land,smoothstep(1.,19.,shoreDist)),shoreMix);
+}
 vec3 c=mix(sea,land,smoothstep(-11.,10.,h));
+if(habitat>0.&&districtBiome.w!=0.){
+ float pixel=max(.46,fwidth(channel));
+ float bank=1.-smoothstep(2.,8.+pixel,channel);
+ float bed=1.-smoothstep(.9,2.62+pixel*.36,channel);
+ vec3 water=mix(vec3(.08,.36,.43),vec3(.28,.61,.57),smoothstep(.7,2.21,channel));
+ vec3 ribbon=mix(mix(c,vec3(.45,.53,.26),bank*.6),water,bed);
+ c=mix(c,ribbon,habitat*smoothstep(-5.,.4,h)*(1.-smoothstep(4.,23.,pixel)));
+}
 float frost=1.-smoothstep(-10.,1.,temp+(rough-.5)*16.+(h<0.?-min(h,1500.)*.002:0.));
 c=mix(c,vec3(.87,.92,.97)*(.93+.27*shade),frost*.93);
 float daylight=dot(sun,n);
@@ -238,9 +293,10 @@ if(weather&&zoom>.16){
 }
 vec3 haze=mix(vec3(.19,.49,.89),vec3(.95,.44,.24),dusk);
 c=mix(c,haze*(.26+.74*day),pow(edge,2.5)*.83*smoothstep(.02,.38,zoom));
-gl_FragColor=vec4(c,1.);
+gl_FragColor=vec4(c,opacity);
 }`,
   });
+  material.addEventListener("dispose", () => disposeControl(view));
   const mesh = new T.Mesh(geometry, material);
   const rivers = waterways(data, view);
   mesh.add(rivers);

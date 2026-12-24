@@ -1,4 +1,7 @@
-import { dipMap, relations } from "./dip-map.js";
+import { dipMap, proximity, relations } from "./dip-map.js";
+import { traceRoute, routePanel } from "./crossing.js";
+import { journeyLine } from "./journey.js";
+import { capitalIndex, countryName } from "./country.js";
 const labels = {
   "Offer alliance": "Send a proposal. Their leader will answer in two years.",
   "Offer territory":
@@ -44,12 +47,16 @@ export function embassy({
   submit,
   notify,
   center,
+  focusRoute,
   example,
 }) {
+  let lastPath = "";
   let id,
     target,
+    currentSeat,
     mode = "globe",
     page = "overview",
+    tracing = null,
     sort = "military",
     busy = false,
     serial = 0;
@@ -60,23 +67,35 @@ export function embassy({
     `<button data-action="dip-${code}" class="${on ? "active" : ""}">${name}</button>`;
   const names = () => read().state.diplomacy.nations;
   const nation = (k) => names().find((n) => n.id === k);
-  const name = (k) => read().state.cities[k]?.name ?? "Lost nation";
-  const entries = (omit, choice) =>
-    names()
+  const name = (k) => countryName(read().state, k);
+  function centerSeat() {
+    currentSeat = capitalIndex(read().state, id);
+    if (currentSeat != null) center(currentSeat);
+  }
+  function entries(omit, choice) {
+    const s = read().state;
+    return names()
       .filter((n) => n.id !== omit)
-      .sort((x, y) => x.name.localeCompare(y.name))
-      .map(
-        (n) =>
-          `<option value="${n.id}" ${n.id === choice ? "selected" : ""}>${n.name}</option>`,
-      )
+      .map(({ id }) => ({
+        id,
+        country: countryName(s, id),
+        city: s.cities[capitalIndex(s, id)]?.name,
+      }))
+      .sort((x, y) => x.country.localeCompare(y.country))
+      .map(({ id, country, city }) => {
+        const seat = city && city !== country ? " · ★ " + city : "";
+        return `<option value="${id}" ${id === choice ? "selected" : ""}>${country}${seat}</option>`;
+      })
       .join("");
+  }
   function close() {
+    tracing = null;
     serial++;
     chart.close();
   }
   function open(k) {
     const { state: s, selected } = read();
-    if (!s.diplomacy?.nations.length) {
+    if (!s.diplomacy?.nations?.length) {
       close();
       panel(
         "Diplomacy",
@@ -95,21 +114,25 @@ export function embassy({
   }
   function pick(k) {
     if (!nation(k)) return;
+    tracing = null;
     id = k;
     target = null;
     page = "overview";
-    center(nation(k).capital);
+    centerSeat();
     render();
     $("drawer").scrollTop = 0;
   }
   function render() {
     const { state: s, history } = read(),
       d = s.diplomacy;
-    if (!d?.nations.length) return open();
+    if (!d?.nations?.length) return open();
     if (!nation(id)) return pick(d.nations[0].id);
     const stamp = ++serial,
       n = nation(id),
-      capital = s.cities[n.capital];
+      seat = capitalIndex(s, id),
+      capital = s.cities[seat],
+      government = s.realms?.countries?.find((x) => x.id === id);
+    if (tracing === null && seat !== currentSeat) centerSeat();
     const ties = d.ties.filter((t) => paired(t, id)),
       wars = d.wars.filter(
         (w) =>
@@ -119,7 +142,36 @@ export function embassy({
       );
     const leagues = d.groups.filter((g) => g.members.includes(id)),
       offers = d.offers.filter((t) => paired(t, id));
-    const direct = relations(d, id).direct;
+    const { direct, neighbors } = relations(d, id);
+    if (tracing !== null) {
+      const neighbor = direct.get(tracing)?.neighbor;
+      if (neighbor?.journey?.path.length >= 2 && d.control) {
+        const route = traceRoute(s, neighbor, id, read().world);
+        const key = route.tiles.join("/");
+        if (key !== lastPath) {
+          lastPath = key;
+          focusRoute(route.tiles);
+        }
+        panel(
+          "Diplomacy · " + fmt(s.year),
+          '<div class="embassy route-inspect">' +
+            pair(
+              btn("← Relations", "back"),
+              history
+                ? btn("Network", "network")
+                : btn("Talks", "talk-" + tracing),
+            ) +
+            routePanel(route, neighbor, fmt) +
+            "</div>",
+          "diplomacy",
+        );
+        chart.set(id, "trace", route);
+        return;
+      }
+      tracing = null;
+      centerSeat();
+      notify("This route has closed.");
+    }
     if (target === id || !nation(target))
       target =
         direct.keys().next().value ?? names().find((n) => n.id !== id)?.id;
@@ -139,7 +191,34 @@ export function embassy({
     ]
       .map(([label, key]) => btn(label, key, page === key))
       .join("")}</div>`;
-    const info = `<small>${n.cities} settlement${n.cities === 1 ? "" : "s"} · ${fmt(n.pop)} residents</small><p>${capital.leader} · ${capital.regime}<br>Seat of government · ${capital.name}</p>`;
+    const info =
+      `<small>${n.cities} settlement${n.cities === 1 ? "" : "s"} · ${fmt(n.pop)} residents</small>` +
+      (capital
+        ? `<p><b>★ Capital · ${capital.name}</b><br>${government?.leader ?? capital.leader} · ${government?.form ?? capital.regime}</p>`
+        : "");
+    const contact = (k, t) => {
+      const near = proximity(t, s.cities, id);
+      const relation = t.contactOnly ? "" : (t.group ?? t.kind);
+      const status =
+        page === "council" && active?.kind === t.kind
+          ? ""
+          : [relation + (t.until ? " · to year " + t.until : ""), near.trust]
+              .filter(Boolean)
+              .join(" · ");
+      return `<div class="dip-neighbor">
+        <button class="row" data-action="dip-pick-${k}">
+          <small>${near.reason} · ${near.distance}</small>
+          ${name(k)} ↗
+          ${near.towns ? `<span>${t.neighbor.journey ? "Route" : "Closest towns"} · ${near.towns}</span>` : ""}
+          ${journeyLine(t.neighbor, "contact")}
+          ${status ? `<span>${status}</span>` : ""}
+        </button>
+        <div class="neighbor-tools">
+         ${t.neighbor.journey?.path?.length >= 2 && d.control ? btn("Trace", "trace-" + k) : ""}
+         ${history || page === "council" ? "" : btn("Talks", "talk-" + k)}
+        </div>
+      </div>`;
+    };
     const talks = offers
       .map((t) =>
         row(
@@ -190,21 +269,42 @@ export function embassy({
           "war" + w.sides[0],
         );
       }
-      body +=
-        "<h3>Diplomatic ties</h3>" +
-        ([...direct]
-          .map(([k, t]) =>
-            row(
-              (t.group ?? t.kind) + (t.until ? " · to year " + t.until : ""),
-              name(k) + (t.trust != null ? " · Trust " + t.trust : "") + " ↗",
-              "dip-pick-" + k,
-            ),
-          )
-          .join("") ||
-          "<p>No contacts yet. Merchants open the first routes. Radio later connects distant governments.</p>");
-      body += action("Visit capital", "go" + capital.tile);
+      if (neighbors.length) {
+        const borders = neighbors.some(([, t]) => t.neighbor.border);
+        body += `<h3>Neighbors · ${neighbors.length}</h3>
+          <p class="dip-impact">${
+            borders
+              ? "Shared borders open talks before trade begins. Shortages and competing claims can fuel rivalry."
+              : "Nearby towns can open talks before they trade. Their influence grows when borders meet."
+          }</p>`;
+        body += neighbors.map(([k, t]) => contact(k, t)).join("");
+      }
+      if (direct.size > neighbors.length)
+        body +=
+          (neighbors.length
+            ? "<h3>Other diplomatic ties</h3>"
+            : "<h3>Diplomatic ties</h3>") +
+          [...direct]
+            .filter(([, t]) => !t.neighbor)
+            .map(([k, t]) =>
+              row(
+                (t.group ?? t.kind) + (t.until ? " · to year " + t.until : ""),
+                name(k) +
+                  (t.trust != null ? " · Trust " + t.trust : "") +
+                  " ↗",
+                "dip-pick-" + k,
+              ),
+            )
+            .join("");
+      if (!direct.size)
+        body +=
+          "<p>No contacts yet. Nearby settlements, trade routes and later radio can bring governments into contact.</p>";
+      if (capital)
+        body += action("Visit capital · " + capital.name, "go" + capital.tile);
+      if (government)
+        body += action("National council", "realm-nation-" + seat);
     } else if (page === "council") {
-      body += `<small>${n.name} · Counterpart</small><select id="dip-target" aria-label="Counterpart">${entries(id, target)}</select>`;
+      body += `<small>${name(id)} · Counterpart</small><select id="dip-target" aria-label="Counterpart">${entries(id, target)}</select>`;
       if (target != null) {
         const subject = ["Protectorate", "Vassal", "Puppet"].includes(
           active?.kind,
@@ -212,6 +312,8 @@ export function embassy({
         const link = active
           ? `<p>${active.kind} · Trust ${active.trust}<br>Years ${active.since} – ${active.until}${subject ? "<br>" + name(active.b) + " paid " + active.tribute.toFixed(2) + " tribute to " + name(active.a) : ""}</p>`
           : "";
+        const counterpart = direct.get(target);
+        if (counterpart?.neighbor) body += contact(target, counterpart);
         body += link + talks;
         if (!history) {
           const tools = battle
@@ -282,7 +384,7 @@ export function embassy({
       body += ranking
         .map(
           (n, i) =>
-            `<button class="dip-rank ${n.id === id ? "active" : ""}" data-action="dip-pick-${n.id}"><span>${i + 1} · ${n.name}</span> ${fmt(Math.round(n[sort]))}<i style="width:${Math.max(1, (100 * n[sort]) / Math.max(1, ranking[0][sort]))}%"></i></button>`,
+            `<button class="dip-rank ${n.id === id ? "active" : ""}" data-action="dip-pick-${n.id}"><span>${i + 1} · ${name(n.id)}</span> ${fmt(Math.round(n[sort]))}<i style="width:${Math.max(1, (100 * n[sort]) / Math.max(1, ranking[0][sort]))}%"></i></button>`,
         )
         .join("");
     } else
@@ -327,12 +429,39 @@ export function embassy({
   }
   async function handle(a) {
     const k = a.slice(4);
+    if (k.startsWith("trace-")) {
+      tracing = +k.slice(6);
+      lastPath = "";
+      render();
+      $("drawer").scrollTop = 0;
+      return;
+    }
+    if (tracing !== null) {
+      const previous = tracing;
+      tracing = null;
+      if (mode === "globe") centerSeat();
+      page = "overview";
+      if (k === "back") {
+        render();
+        $("drawer")
+          .querySelector('[data-action="dip-trace-' + previous + '"]')
+          ?.scrollIntoView({ block: "center" });
+        return;
+      }
+    }
     if (k === "sample") {
       await example();
       return open(10);
     }
     if (k === "home") return open();
     if (k.startsWith("pick-")) return pick(+k.slice(5));
+    if (k.startsWith("talk-")) {
+      target = +k.slice(5);
+      page = "council";
+      render();
+      $("drawer").scrollTop = 0;
+      return;
+    }
     if (k.startsWith("before-")) {
       $("drawer").scrollTop = 0;
       return records(serial, +k.slice(7));
@@ -352,7 +481,7 @@ export function embassy({
     }
     if (["network", "globe"].includes(k)) {
       mode = k;
-      if (k === "globe") center(nation(id).capital);
+      if (k === "globe") centerSeat();
     } else if (["military", "economy"].includes(k)) sort = k;
     else page = k;
     render();
@@ -365,6 +494,7 @@ export function embassy({
     refresh: render,
     close,
     draw: chart.draw,
-    network: () => mode === "network",
+    network: () => tracing === null && mode === "network",
+    tracing: () => tracing !== null,
   };
 }

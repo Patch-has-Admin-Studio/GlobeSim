@@ -59,7 +59,7 @@ export function fieldView(renderer, initial, onSelect) {
   const land = batch(cube, 2400),
     crowns = batch(cone, 2100),
     boulders = batch(rock, 800);
-  const models = batch(cube, 2350),
+  const models = batch(cube, 6000),
     fx = batch(rock, 300, false);
   function piece(pool, c, x, y, z, w, h, d, angle = 0, tilt = 0) {
     if (pool.count >= pool.instanceMatrix.count) return;
@@ -85,7 +85,18 @@ export function fieldView(renderer, initial, onSelect) {
     if (river && Math.abs(x - stream(z)) < 1.8) return -0.35;
     const edge = Math.max(0, Math.abs(z) - 23);
     const ridge = terrain[2] === "Mountain pass" ? 1 : 0.32;
+    const pass =
+      terrain[1] === "Mountain pass"
+        ? Math.max(
+            0,
+            Math.min(Math.abs(z), Math.abs(z - 17), Math.abs(z + 17)) - 4.7,
+          ) *
+          (0.61 +
+            0.22 * Math.sin(0.33 * x + 0.07 * z) +
+            0.22 * Math.cos(0.81 * x - 0.69 * z))
+        : 0;
     return (
+      pass +
       0.18 * Math.cos(x * 0.22) * Math.sin(z * 0.18) +
       0.18 +
       Math.min(10, edge * 0.55) *
@@ -104,7 +115,17 @@ export function fieldView(renderer, initial, onSelect) {
     const y = (a[1] + b[1] + c[1]) / 3;
     const beach = sea && a[2] < shore(a[0]) + 1.5;
     color
-      .set(y > 4 ? 0x89877b : y > 2 ? 0x7d855f : beach ? 0xd9b37c : 0x7e9c53)
+      .set(
+        y > 6
+          ? 0xc7cecb
+          : y > 4
+            ? 0x89877b
+            : y > 2
+              ? 0x7d855f
+              : beach
+                ? 0xd9b37c
+                : 0x7e9c53,
+      )
       .multiplyScalar(
         0.91 + rnd() * 0.13 + 0.085 * Math.sin(a[0] * 0.23 + a[2] * 0.14),
       );
@@ -217,6 +238,7 @@ export function fieldView(renderer, initial, onSelect) {
   const labels = Array.from({ length: 6 }, (_, i) => {
     const b = document.createElement("button");
     b.className = "counter side" + (i % 2);
+    b.style.whiteSpace = "nowrap";
     b.onclick = () => onSelect(i >> 1, i % 2);
     wrap.append(b);
     return b;
@@ -229,13 +251,45 @@ export function fieldView(renderer, initial, onSelect) {
     track = -1,
     last = 0;
   let positions = w.fronts.map(frontX);
+  const counters = labels.map(() => ({ x: 0, half: 0 }));
 
   function soldier(x, y, z, k, sign, branchName, n, t) {
+    const g = w.line?.gear[k],
+      tier = g
+        ? (n * 0.61803398875 + 0.17) % 1 < g.issue
+          ? g.tier
+          : g.old
+        : w.theater.commands[k].armor
+          ? 5
+          : 4;
+    if (branchName === "Armor" && (tier < 5 || n % 3 === 2))
+      branchName = "Infantry";
     const paint = tones[k],
       coat = shades[k];
     const part = (col, dx, dy, dz, a, b, c) =>
       piece(models, col, x + dx * sign, y + dy, z + dz, a, b, c);
-    if (branchName === "Fleet") {
+    if (branchName === "Fleet" && tier >= 5 && w.theater.commands[k].armor) {
+      part(0x32424c, 0, 0.28, 0, 5.6, 0.65, 1.28);
+      part(coat, 0, 0.74, 0, 5.1, 0.27, 1.41);
+      part(0x687c83, -0.36, 1.1, 0, 1.63, 0.69, 1.1);
+      part(paint, -0.12, 1.63, 0, 0.85, 0.43, 0.87);
+      part(0x29313a, -0.69, 2.02, 0, 0.15, 1.84, 0.15);
+      part(0xbfcacb, -0.69, 2.84, 0, 0.92, 0.15, 0.32);
+      part(0x919ba2, 1.46, 1.01, 0, 0.77, 0.48, 0.61);
+      part(0x272f39, 2.19, 1.13, 0, 1.2, 0.17, 0.2);
+      for (const a of [-1, 1])
+        piece(
+          models,
+          0xabdadb,
+          x - sign * 2.6,
+          0.08,
+          z + a * 0.92,
+          3,
+          0.06,
+          0.11,
+          sign * a * 0.27,
+        );
+    } else if (branchName === "Fleet") {
       part(0x503930, 0, 0.29, 0, 4.6, 0.66, 1.31);
       part(coat, 0, 0.68, 0, 3.9, 0.28, 1.5);
       part(0x382b23, 0, 2, 0, 0.15, 3.7, 0.15);
@@ -270,6 +324,27 @@ export function fieldView(renderer, initial, onSelect) {
         for (let n = -2; n <= 2; n++)
           part(0x545651, n * 0.58, 0.42, side * 0.93, 0.35, 0.42, 0.11);
     } else {
+      const rider = tier === 2 && n % 5 === 1;
+      if (rider) {
+        const hide = n % 2 ? 0x633b2c : 0xb06d39;
+        for (const dx of [-0.53, 0.53])
+          for (const dz of [-0.2, 0.2])
+            part(
+              hide,
+              dx + 0.12 * Math.sin(t * 6 + dz * 9 + dx),
+              0.49,
+              dz,
+              0.16,
+              0.99,
+              0.14,
+            );
+        part(hide, 0, 1, 0, 1.62, 0.66, 0.6);
+        part(hide, 0.65, 1.44, 0, 0.42, 0.75, 0.52);
+        part(hide, 0.91, 1.76, 0, 0.7, 0.36, 0.39);
+        part(coat, 0, 1.28, 0, 0.75, 0.35, 0.69);
+        part(0x38251e, -0.85, 0.75, 0, 0.18, 0.81, 0.18);
+        y += 0.91;
+      }
       for (const side of [-1, 1])
         part(
           0x36383d,
@@ -280,14 +355,282 @@ export function fieldView(renderer, initial, onSelect) {
           0.52,
           0.19,
         );
-      part(paint, 0, 0.76, 0, 0.5, 0.67, 0.61);
-      part(0xc48b5f, 0, 1.24, 0, 0.43, 0.39, 0.44);
-      part(coat, 0, 1.46, 0, 0.61, 0.2, 0.57);
-      part(0x3b3225, 0.49, 0.95, 0.32, 1.19, 0.13, 0.15);
+      part(
+        tier === 0
+          ? 0x91644a
+          : tier === 2
+            ? 0x859498
+            : tier >= 5
+              ? 0x4f634b
+              : paint,
+        0,
+        0.76,
+        0,
+        0.5,
+        0.67,
+        0.61,
+      );
+      part(paint, 0, 0.98, 0, 0.56, 0.14, 0.67);
+      part(
+        [0xc48b5f, 0x955e46, 0xe0b591][(n + w.sides[k]) % 3],
+        0,
+        1.24,
+        0,
+        0.43,
+        0.39,
+        0.44,
+      );
+      part(
+        tier === 2 ? 0xb9bbaf : tier >= 4 ? 0x515d49 : coat,
+        0,
+        1.46,
+        0,
+        0.61,
+        tier === 3 ? 0.41 : 0.2,
+        0.57,
+      );
+      part(coat, 0.28, 0.88, 0.25, 0.47, 0.18, 0.18);
+      if (tier < 3) {
+        if (tier === 1 && n % 3 === 1) {
+          part(0x6a3d21, 0.62, 1, 0.14, 0.08, 1.09, 0.09);
+          for (const h of [-1, 1])
+            piece(
+              models,
+              0x885634,
+              x + 0.51 * sign,
+              y + 1 + h * 0.55,
+              z + 0.14,
+              0.1,
+              0.4,
+              0.1,
+              0,
+              sign * h * 0.66,
+            );
+          part(0xf5ebbf, 0.37, 1, 0.14, 0.05, 1.37, 0.03);
+        } else {
+          part(0x553720, 0.82, 0.93, 0.31, 1.97, 0.09, 0.09);
+          part(
+            tier === 0 ? 0xa39277 : 0xd6d8c9,
+            1.98,
+            0.93,
+            0.31,
+            0.42,
+            0.14,
+            0.14,
+          );
+          if (tier > 0) {
+            part(0x7e522a, 0.41, 0.84, -0.17, 0.15, 0.92, 0.64);
+            part(paint, 0.5, 0.84, -0.17, 0.06, 0.71, 0.44);
+            part(0xdda655, 0.55, 0.84, -0.17, 0.09, 0.2, 0.2);
+          }
+        }
+      } else {
+        const len = tier === 3 ? 1.7 : tier === 4 ? 1.21 : 0.91;
+        part(0x3e2f21, 0.26, 0.96, 0.32, 0.82, 0.17, 0.15);
+        part(0x282b2b, 0.5 + len / 2, 0.99, 0.32, len, 0.1, 0.1);
+        if (tier >= 4) {
+          part(0x292e2c, 0.47, 0.84, 0.32, 0.18, 0.34, 0.12);
+          part(0x474c3b, -0.34, 0.81, 0, 0.28, 0.67, 0.53);
+        }
+        if (tier === 4 && n % 7 === 3) {
+          for (const dz of [-0.46, 0.46])
+            part(0x333731, 0.91, 0.39, dz, 0.73, 0.73, 0.18);
+          part(0x4e5543, 1.1, 0.81, 0, 0.8, 0.89, 0.85);
+          part(0x31322d, 1.88, 0.99, 0, 1.7, 0.22, 0.24);
+        }
+        if (tier === 7 && n === 2) {
+          const h = 4 + 0.27 * Math.cos(t * 3);
+          part(coat, 0.1, h, 0, 0.46, 0.34, 1.84);
+          for (const dz of [-0.76, 0.76])
+            part(0xb7ccc9, 0, h + 0.24, dz, 1.05, 0.07, 0.5);
+          part(paint, 0.32, h - 0.17, 0, 0.24, 0.21, 0.24);
+        }
+      }
       if (n === 0) {
         part(0x3a251e, -0.3, 1.7, 0, 0.1, 3.2, 0.1);
         part(paint, -1.02, 2.94, 0, 1.5, 0.88, 0.09);
       }
+    }
+  }
+  function works(k, t) {
+    const op = w.operations;
+    if (!op) return;
+    const sign = k ? -1 : 1,
+      base = -44 * sign,
+      paint = tones[k],
+      coat = shades[k];
+    // The defended perimeter, ammunition sheds and memorial field are
+    // generated from the same snapshot as the replayed formations.
+    const fort = w.impact?.[k]?.fort ?? op.fort?.[k] ?? 0;
+    if (fort > 0.1) {
+      const h = 1.12 + 3.2 * fort;
+      for (const a of [-1, 1]) {
+        piece(models, 0x958672, base, h / 2, a * 5, 10.6, h, 0.75);
+        piece(models, 0xa59a89, base + 5 * sign, h / 2, a * 3.15, 0.66, h, 3.9);
+        for (let n = -4; n <= 4; n += 2)
+          piece(models, 0xc0b39a, base + n, h + 0.26, a * 5, 1.05, 0.58, 0.7);
+      }
+    }
+    for (let d = 0; d < op.depots[k]; d++) {
+      const x = base + sign * (d * 3.5 - 4.5),
+        z = 10.7,
+        h = height(x, z);
+      piece(models, 0x806345, x, h + 0.85, z, 3.15, 1.7, 3.55);
+      for (const a of [-1, 1])
+        piece(
+          models,
+          coat,
+          x + a * 0.83,
+          h + 2,
+          z,
+          2,
+          0.28,
+          3.95,
+          0,
+          -a * 0.35,
+        );
+      piece(models, 0x352d28, x, h + 0.65, z - 1.79, 1.7, 1.32, 0.11);
+      for (let p = 0; p < 3; p++)
+        piece(
+          models,
+          0xb18b56,
+          x + 1.2,
+          h + 0.32 + (p % 2) * 0.6,
+          z - 2.3 - Math.floor(p / 2) * 0.8,
+          0.63,
+          0.62,
+          0.64,
+        );
+    }
+    const markers = Math.min(30, Math.ceil(Math.log2(1 + op.graves[k]) * 2));
+    for (let m = 0; m < markers; m++) {
+      const x = base - sign * (7 + (m % 6) * 1.06),
+        z = 11 + Math.floor(m / 6) * 1.5,
+        h = height(x, z);
+      piece(models, 0x59644f, x, h + 0.055, z, 0.65, 0.12, 1.32);
+      piece(models, 0xe4d9be, x, h + 0.43, z + 0.39, 0.54, 0.86, 0.21);
+    }
+    for (let n = 0; n < op.guns[k]; n++) {
+      const x = base + sign * 11,
+        z = 5.5 + n * 1.9,
+        h = height(x, z),
+        f = (t * 0.36 + 0.31 * n + 0.18 * k) % 1;
+      const recoil = op.bombard[k] ? 0.39 * Math.max(0, 1 - f * 7) : 0;
+      piece(models, coat, x, h + 0.45, z, 2.4, 0.56, 1.14);
+      for (const a of [-1, 1])
+        piece(
+          models,
+          0x272e34,
+          x + sign * 0.25,
+          h + 0.59,
+          z + a * 0.65,
+          1.11,
+          1.08,
+          0.19,
+        );
+      piece(
+        models,
+        0x475157,
+        x + sign * (1 - recoil),
+        h + 1.32,
+        z,
+        3.65,
+        0.44,
+        0.53,
+        0,
+        sign * 0.36,
+      );
+      piece(models, paint, x - sign * 0.91, h + 1.04, z, 0.62, 0.33, 1.32);
+      if (!op.bombard[k]) continue;
+      const targets = op.contact
+        .map((b, j) => (b ? j : -1))
+        .filter((j) => j >= 0);
+      const j = targets[n % targets.length];
+      if (j == null) continue;
+      const dx = positions[j] + sign * 4.2,
+        dz = Z[j];
+      if (f < 0.7) {
+        const u = f / 0.7;
+        piece(
+          fx,
+          0xffc247,
+          x + sign * 2.72 + (dx - x - sign * 2.72) * u,
+          2 + u * (1 - u) * 45,
+          z + (dz - z) * u,
+          0.65,
+          0.53,
+          0.53,
+        );
+      } else {
+        const u = (f - 0.7) / 0.3;
+        for (let m = 0; m < 7; m++)
+          piece(
+            fx,
+            u < 0.22 ? 0xff8b36 : 0x72645a,
+            dx + u * Math.sin(m) * 2,
+            u * (m + 2) + 0.52,
+            dz + u * Math.cos(m) * 2,
+            1 + u,
+            1 + u,
+            1 + u,
+          );
+      }
+    }
+    if (op.landing[k]) {
+      const x = positions[0] - sign * 6,
+        tide = shore(x);
+      for (let r = 0; r < 2; r++) {
+        const f = (t * 0.09 + r * 0.5) % 1,
+          z = tide - 5 + f * 4.6;
+        const px = x + r * 2.9;
+        piece(models, coat, px, 0.22, z, 1.56, 0.59, 2.6);
+        piece(models, paint, px, 0.54, z, 1.61, 0.18, 2.65);
+        for (let n = 0; n < 3; n++)
+          piece(
+            models,
+            0x40484b,
+            px + 0.26 * Math.cos(n * 2),
+            0.92,
+            z + n * 0.55 - 0.6,
+            0.42,
+            0.61,
+            0.42,
+          );
+        if (f > 0.5)
+          soldier(
+            px,
+            height(px, tide + 1) + 0.07,
+            tide + 1 + 4 * (f - 0.5),
+            k,
+            sign,
+            "Infantry",
+            1,
+            t,
+          );
+      }
+    }
+  }
+  function trench(px, z, sign, level) {
+    if (!level) return;
+    const length = Math.round(3 + level * 6);
+    for (let a = -length; a <= length; a++) {
+      const x = px + sign * (1.8 + 0.29 * Math.sin(a * 1.5)),
+        pz = z + a * 0.78,
+        h = height(x, pz);
+      if (h < 0 || Math.abs(pz) < 1.72) continue;
+      piece(models, 0x46382e, x, h + 0.07, pz, 1.48, 0.17, 0.84);
+      piece(models, 0xa47e4f, x + sign * 0.77, h + 0.34, pz, 0.67, 0.65, 0.83);
+      if (level > 0.5)
+        piece(
+          models,
+          0xb9a170,
+          x + sign * 0.66,
+          h + 0.82,
+          pz,
+          0.56,
+          0.32,
+          0.75,
+        );
     }
   }
   function render(time) {
@@ -315,6 +658,9 @@ export function fieldView(renderer, initial, onSelect) {
     cam.lookAt(center);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
+    works(0, t);
+    works(1, t);
+    const moving = w.operations?.units;
     for (let j = 0; j < 3; j++) {
       const x = positions[j],
         z = Z[j];
@@ -323,30 +669,65 @@ export function fieldView(renderer, initial, onSelect) {
           const rate = m / 24,
             px = x + (positions[j + 1] - x) * rate,
             pz = z + rate * 17;
-          piece(models, 0xffdc79, px, 0.56, pz, 0.19, 0.08, 0.45);
+          piece(
+            models,
+            0xffdc79,
+            px,
+            Math.max(0.56, height(px, pz) + 0.12),
+            pz,
+            0.19,
+            0.08,
+            0.45,
+          );
         }
       for (let k = 0; k < 2; k++) {
         const cmd = w.theater.commands[k],
           sign = k ? -1 : 1,
           count = w.forces[k][j],
           base = -44 * sign;
-        const type = branch(terrain[j], cmd),
+        const engaged =
+            !w.blocked && (!w.operations || w.operations.contact[j]),
+          division = moving?.find((u) => u.home === w.sides[k] && u.lane === j),
+          goal = k ? 1 - w.fronts[j] : w.fronts[j],
+          approach = engaged
+            ? 1
+            : clamp((division?.progress || 0) / Math.max(0.01, goal), 0, 1),
+          type = branch(terrain[j], cmd),
           ship = type === "Fleet",
           large = ship || type === "Armor",
           shoreUnit = type === "Shore guard",
           unitZ = shoreUnit ? -5.5 : z,
-          px = bankX(x - sign * (large ? 5 : 3.4), unitZ, sign, river && !ship);
+          px = bankX(
+            base +
+              (x - base) * approach -
+              sign * (large ? 5 : 3.4) * approach +
+              sign * 9 * (1 - approach),
+            unitZ,
+            sign,
+            river && !ship,
+          );
         const intact = !(cmd.isolated && j === 1) && !cmd.besieged;
         const tag = labels[2 * j + k];
-        v.set(px - sign * 3.1, 1, unitZ - (ship ? 6.6 : 4.5)).project(cam);
+        v.set(px - sign * 3.1, 1, z - (ship ? 6.6 : 4.5)).project(cam);
         const sx = ((1 + v.x) * innerWidth) / 2,
           sy = ((1 - v.y) * innerHeight) / 2;
-        tag.hidden = sx < 0 || sx > width || sy < 80 || sy > bottom - 3;
-        tag.style.left = sx + "px";
+        tag.hidden =
+          !count || sx < 0 || sx > width || sy < 80 || sy > bottom - 3;
         tag.style.top = sy + "px";
-        const caption =
-          (intact || count === 0 ? "" : "× ") + count.toLocaleString();
+        const follow =
+          w.following?.wing === j && w.following.side === k
+            ? w.following
+            : null;
+        tag.style.borderColor = follow ? "#ffe794" : "";
+        const caption = follow
+          ? `B${follow.id + 1} · ${follow.alive} / ${count.toLocaleString()}`
+          : (intact || count === 0 ? "" : "× ") + count.toLocaleString();
         if (tag.textContent !== caption) tag.textContent = caption;
+        const counter = counters[2 * j + k];
+        counter.x = sx;
+        // Reserve space for the longest digits and the counter's padding.
+        // Avoid forcing a layout read per formation on every frame.
+        counter.half = (innerWidth <= 850 ? 9 : 13) + 4.25 * caption.length;
         if (cmd.besieged && j === 1) {
           for (let m = 0; m < 22; m++) {
             const f = (t * 0.43 + m / 22) % 1;
@@ -363,6 +744,8 @@ export function fieldView(renderer, initial, onSelect) {
           }
         }
         if (!count) continue;
+        if (w.operations && !ship)
+          trench(px, unitZ, sign, w.operations.trenches[k][j]);
         const n = Math.min(
           count,
           large
@@ -401,14 +784,21 @@ export function fieldView(renderer, initial, onSelect) {
             models,
             intact ? tones[k] : 0xf56241,
             base + (px - base) * f,
-            0.52,
+            Math.max(0.52, height(base + (px - base) * f, f * unitZ) + 0.12),
             f * unitZ,
             0.67,
             0.12,
             0.22,
           );
         }
-        if (intact && w.supply[k] > 0.1) {
+        if (
+          intact &&
+          !w.blocked &&
+          w.supply[k] > 0.1 &&
+          (!w.operations ||
+            w.operations.delivery[k] > 0 ||
+            w.operations.convoys.some((q) => q.home === w.sides[k]))
+        ) {
           const f = (t * 0.085 + 0.31 * j + 0.23 * k) % 1;
           piece(
             models,
@@ -421,7 +811,7 @@ export function fieldView(renderer, initial, onSelect) {
             0.83,
           );
         }
-        if (cmd.air && j === 1) {
+        if (cmd.air && j === 1 && engaged) {
           const u = (((t * 0.087 + k * 0.57) % 1) - 0.5) * 105 * sign,
             h = 8 + Math.sin(t),
             a = k ? 9 : -7;
@@ -429,26 +819,32 @@ export function fieldView(renderer, initial, onSelect) {
           piece(models, tones[k], u + 0.22 * sign, h, a, 1.32, 0.32, 5);
           piece(models, tones[k], u - 2 * sign, h + 0.37, a, 0.83, 1, 1.8);
         }
-        if (w.forces[1 - k][j] && w.history.length > 1) {
-          const f = (t * 0.64 + j * 0.32 + k * 0.56) % 1;
+        if (engaged && w.forces[1 - k][j] && w.history.length > 1) {
+          const gear = w.line?.gear[k],
+            era = gear ? (gear.issue >= 0.5 ? gear.tier : gear.old) : 4;
+          const f =
+            (t * (era < 3 ? 0.43 : era === 3 ? 0.67 : 1.28) +
+              j * 0.32 +
+              k * 0.56) %
+            1;
           if (f < 0.58) {
             const u = f / 0.58;
             piece(
               fx,
-              0xffcd61,
+              era < 3 ? 0x604224 : 0xffcd61,
               px + sign * 2 * Math.abs(px - x) * u,
-              1.51 + 10 * u * (1 - u),
+              1.51 + (era < 3 ? 12 : 1.4) * u * (1 - u),
               z,
-              0.47,
-              0.47,
-              0.47,
+              era < 3 ? 0.96 : 0.47,
+              0.17,
+              0.17,
             );
           } else {
             const u = (f - 0.58) / 0.42;
             for (let m = 0; m < 5; m++)
               piece(
                 fx,
-                u < 0.25 ? 0xffb141 : 0x837764,
+                era < 3 ? 0xb09c76 : u < 0.25 ? 0xffb141 : 0x837764,
                 x + sign * Math.abs(px - x) + u * Math.sin(m * 4),
                 0.6 + u * (m + 1),
                 z + u * Math.cos(m * 4),
@@ -459,6 +855,22 @@ export function fieldView(renderer, initial, onSelect) {
           }
         }
       }
+    }
+    for (let j = 0; j < 6; j += 2) {
+      const a = counters[j],
+        b = counters[j + 1];
+      const left = labels[j],
+        right = labels[j + 1];
+      if (!left.hidden && !right.hidden) {
+        const spacing = a.half + b.half + 8;
+        const spread = Math.max(0, (spacing - (b.x - a.x)) / 2);
+        a.x -= spread;
+        b.x += spread;
+        a.x = clamp(a.x, a.half + 3, width - b.half - spacing - 3);
+        b.x = clamp(b.x, a.x + spacing, width - b.half - 3);
+      }
+      left.style.left = clamp(a.x, a.half + 3, width - a.half - 3) + "px";
+      right.style.left = clamp(b.x, b.half + 3, width - b.half - 3) + "px";
     }
     for (const mesh of [models, fx]) {
       mesh.instanceMatrix.needsUpdate = true;

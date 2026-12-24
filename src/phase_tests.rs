@@ -28,6 +28,8 @@ fn seasonal_census_and_transport() {
 #[test]
 fn cargo_is_not_spendable_twice() {
     let mut s = Sim::new(721);
+    s.cities[1].tile = s.tiles[s.cities[0].tile].near[0];
+    s.tiles[s.cities[1].tile].h = 150.;
     let id = s.cities[0].tile;
     s.act("Free trade", id).unwrap();
     s.routes.push(Route {
@@ -171,6 +173,8 @@ fn court_decisions_and_reform() {
 #[test]
 fn flanks_cut_supply_and_leave_recorded_casualties() {
     let mut s = Sim::new(721);
+    s.cities[1].tile = s.tiles[s.cities[0].tile].near[0];
+    s.tiles[s.cities[1].tile].h = 150.;
     let t = s.cities[0].tile;
     s.act("Conflict", t).unwrap();
     let [a, b] = s.wars[0].sides;
@@ -179,6 +183,15 @@ fn flanks_cut_supply_and_leave_recorded_casualties() {
         s.tiles[s.cities[i].tile].h = 100.;
     }
     s.cities[a].tech.extend([3, 21, 23]);
+    assert!(!s.front.equipped(a));
+    s.living.places[a].reserve[5] = 10.;
+    s.living.places[a].infrastructure = 1.;
+    s.cities[a].wealth = 10.;
+    s.cities[a].district.employed[2] = 10000;
+    s.cities[a].district.jobs[2] = 10000;
+    for _ in 0..4 {
+        s.rearm();
+    }
     let clear = crate::theater::Theater::plan(&s, &s.wars[0]);
     assert!(clear.commands[0].air && clear.commands[0].armor && clear.commands[0].navy);
     s.wars[0].forces = [[100, 200, 100]; 2];
@@ -195,15 +208,18 @@ fn flanks_cut_supply_and_leave_recorded_casualties() {
     db.save(&mut s);
     let restored = db.load(721);
     assert_eq!(restored.report(&restored.wars[0]), s.report(&s.wars[0]));
-    let raw: String =
-        db.0.query_row("SELECT frame FROM battles WHERE year=2", [], |r| r.get(0))
-            .unwrap();
-    let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let v: serde_json::Value =
+        db.0.query_row("SELECT frame FROM battles WHERE year=2", [], |r| {
+            Ok(crate::archive::decode_frame(r.get_ref(0)?).unwrap())
+        })
+        .unwrap();
     assert_eq!(v["theater"]["commands"][0]["besieged"], true);
 }
 #[test]
 fn defeat_creates_specific_grudges() {
     let mut s = Sim::new(721);
+    s.cities[1].tile = s.tiles[s.cities[0].tile].near[0];
+    s.tiles[s.cities[1].tile].h = 150.;
     let tile = s.cities[0].tile;
     s.act("Conflict", tile).unwrap();
     let [a, b] = s.wars[0].sides;

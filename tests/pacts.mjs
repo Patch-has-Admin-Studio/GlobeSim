@@ -17,8 +17,13 @@ test("the paused diplomacy example has valid capitals, treaty records and a sele
   assert.equal(s.dipSample, true);
   assert.equal(s.speed, 0);
   assert.equal(nations.size, d.nations.length);
+  const townNames = new Set(s.cities.map((c) => c.name));
+  assert.equal(new Set(d.nations.map((n) => n.name)).size, nations.size);
   for (const n of d.nations) {
+    assert(!townNames.has(n.name));
     assert.equal(s.cities[n.capital].nation, n.id);
+    const founder = s.cities[n.id];
+    if (founder.n && founder.nation === n.id) assert.equal(n.capital, n.id);
     assert.equal(
       sum(
         s.cities.filter((c) => c.nation === n.id),
@@ -38,6 +43,27 @@ test("the paused diplomacy example has valid capitals, treaty records and a sele
   assert(visible.nodes.every((id) => nations.has(id)));
   assert(visible.edges.some((e) => e.kind === "War"));
   assert(visible.edges.some((e) => e.kind === "Proxy support"));
+});
+
+test("the archived congress includes both frontier contacts and more distant neighbors", () => {
+  assert(
+    d.neighbors.some((e) => e.border) && d.neighbors.some((e) => !e.border),
+  );
+  const distinct = new Set();
+  for (const {
+    a,
+    b,
+    km,
+    towns: [i, j],
+  } of d.neighbors) {
+    assert(a < b && nations.has(a) && nations.has(b));
+    assert.equal(s.cities[i].nation, a);
+    assert.equal(s.cities[j].nation, b);
+    assert(s.cities[i].n > 0 && s.cities[j].n > 0 && km > 0);
+    distinct.add(a + "/" + b);
+  }
+  assert.equal(distinct.size, d.neighbors.length);
+  assert(relations(d, 10).neighbors.some(([, edge]) => edge.contactOnly));
 });
 
 test("sample wars resolve to bundled annual recordings using city IDs, including occupied cities", () => {

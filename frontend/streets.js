@@ -26,13 +26,12 @@ export const trades = [
 ];
 export const goods = ["Food", "Timber", "Ore", "Salt", "Luxuries", "Steel"];
 export const wardAt = (x, z) => (x < 0 ? 2 : 0) + (z > 0 ? 1 : 0);
-export function siteWorks(root, c, detail, extent, box, add) {
+export function siteWorks(root, c, detail, extent, box, add, jobs) {
   const m = detail.life?.town;
   if (!m) return;
   const camp = detail.city.district.level === 0;
   buildIndustry(root, c, detail, extent, box, add);
   const lots = root.userData.lots;
-  const ochre = 0xdaa348;
   if (!camp) {
     const abandoned = m.vacated.reduce((a, b) => a + b, 0);
     for (let j = 0; j < Math.min(6, abandoned); j++) {
@@ -40,10 +39,28 @@ export function siteWorks(root, c, detail, extent, box, add) {
         z = 2.7 + j * 3.4;
       if (z > extent - 3) break;
       box(x, 0.21, z, 2.39, 0.41, 2.17, 0x766554);
-      for (const s of [-1, 1]) box(x + s, 0.72, z, 0.19, 1.33, 2.12, 0x735e51);
       add("rock", x, 0.52, z, 1.29, 0.57, 1.37, 0x696558);
+      jobs.begin({ x, z, height: 1.8 }, true);
+      for (const s of [-1, 1]) box(x + s, 0.72, z, 0.19, 1.33, 2.12, 0x735e51);
+      for (let k = -2; k <= 2; k++)
+        box(x, 1.48, z + k * 0.45, 2.17, 0.15, 0.17, 0x534438, 0, k * 0.058);
+      jobs.end();
     }
     for (const l of lots.filter((l) => l.building).slice(0, 32)) {
+      const ochre = l.rebuilding ? 0x429f97 : 0xdaa348;
+      if (l.rebuilding)
+        for (let i = 0; i < 5; i++)
+          add(
+            "rock",
+            l.x - 1.32,
+            0.19,
+            l.z - 1.2 + i * 0.54,
+            0.36,
+            0.34,
+            0.58,
+            0x675748,
+            i,
+          );
       for (const sign of [-1, 1]) {
         box(
           l.x + sign * 1.36,

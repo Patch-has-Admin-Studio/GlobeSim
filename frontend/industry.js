@@ -281,7 +281,7 @@ export function buildIndustry(root, c, d, extent, box, add) {
   }
   if (sites.fish) {
     const { z } = sites.fish;
-    const piers = early ? [0] : [-4, 0, 4];
+    const piers = early || d.port === false ? [0] : [-4, 0, 4];
     if (!early) {
       box(0, 0.22, z - 2.8, 11, 0.4, 4.7, 0x9f9478);
       shed(-3.45, z - 3.14, 2.71, 2.44, 0x296578);
@@ -323,7 +323,7 @@ export function buildIndustry(root, c, d, extent, box, add) {
         );
       box(u - 0.47, 1.34, z - 1, 0.08, 1.88, 0.08, wood);
       box(u - 0.25, 2.08, z - 1, 0.46, 0.29, 0.038, rust);
-      if (!early && modern) {
+      if (!early && modern && d.port !== false) {
         box(u - 0.23, 1.6, z + 1, 0.17, 2.6, 0.17, gold);
         box(u + 0.47, 2.87, z + 1, 1.65, 0.14, 0.16, gold);
         box(u + 1.17, 2.38, z + 1, 0.038, 1.01, 0.038, iron);

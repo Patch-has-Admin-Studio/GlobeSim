@@ -15,3 +15,4 @@ serde_json="1"
 rusqlite={version="0.32",features=["bundled"]}
 tower-http={version="0.6",features=["fs"]}
 bincode="1"
+miniz_oxide = "0.8"

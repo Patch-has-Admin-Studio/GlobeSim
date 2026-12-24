@@ -172,8 +172,13 @@ impl Sim {
         self.ensure_systems();
         self.prepare_courts();
         self.prepare_labs();
+        self.prepare_realms();
+        self.prepare_pioneers();
+        self.prepare_corridors();
+        self.prepare_forces();
     }
     pub fn goods(&mut self) {
+        let available_labor = self.wartime_labor();
         let y = self.year;
         for (i, (c, p)) in self
             .cities
@@ -301,19 +306,23 @@ impl Sim {
             };
             m.boats = m.boats.div_ceil(if c.era() >= 7 { 24 } else { 12 });
             let lab = &self.labs[i];
-            let effective =
-                (1. + lab.automation * 0.65 + lab.levels[1] as f64 * 0.05 + lab.specialty(1, 0.18))
-                    * (1. - c.damage * 0.7)
-                    * (0.97 + 0.09 * m.firms[1].share)
-                    * (0.6 + p.infrastructure * 0.4)
-                    * (1. - m.congestion * 0.13)
-                    * if p.state == "Strike" {
-                        0.52
-                    } else if m.crash_until > y {
-                        0.72
-                    } else {
-                        1.
-                    };
+            let effective = available_labor[i]
+                * (1.
+                    + lab.automation * 0.65
+                    + lab.levels[1] as f64 * 0.05
+                    + lab.specialty(1, 0.18))
+                * (1. - c.damage * 0.7)
+                * (0.97 + 0.09 * m.firms[1].share)
+                * (0.6 + p.infrastructure * 0.4)
+                * (1. - m.congestion * 0.13)
+                * self.corridors.factory_factor(i, c)
+                * if p.state == "Strike" {
+                    0.52
+                } else if m.crash_until > y {
+                    0.72
+                } else {
+                    1.
+                };
             let d = &c.district;
             let staff = if d.jobs[2] == 0 {
                 0.04
@@ -426,7 +435,17 @@ impl Sim {
             }
         }
         self.deliveries();
-        for r in &mut self.routes {
+        // Older saves or terrain edits may leave a route across a new strait.
+        let routes = std::mem::take(&mut self.routes);
+        let mut journeys = Vec::with_capacity(routes.len());
+        for mut route in routes {
+            if let Some(path) = self.journey(route.a, route.b) {
+                route.sea = path.sea;
+                journeys.push(path);
+                self.routes.push(route);
+            }
+        }
+        for (r, path) in self.routes.iter_mut().zip(journeys) {
             let (i, j) = (r.a, r.b);
             if self.cities[i].n == 0 || self.cities[j].n == 0 {
                 r.flows = [0.; 5];
@@ -453,6 +472,7 @@ impl Sim {
                 + 0.24
                     * (self.systems.towns[i].firms[2].share + self.systems.towns[j].firms[2].share);
             let throughput = haul
+                * path.trade
                 * if closed {
                     if smuggled {
                         0.12
@@ -499,7 +519,24 @@ impl Sim {
                 }
             }
             if cargo.iter().any(|v| *v != 0.) {
-                let years = 1 + u64::from(r.sea && a.infrastructure.min(b.infrastructure) < 0.9);
+                let volume = cargo.iter().map(|v| v.abs()).sum::<f64>();
+                self.corridors
+                    .pay_tolls(&path, i, j, &mut self.cities, volume);
+                if let Some(operator) = self.corridors.operator([i, j], &path, y) {
+                    // Haulage goes to the carrier financing the actual line,
+                    // including its contracts across national boundaries.
+                    let company = &mut self.systems.towns[operator].firms[2];
+                    for k in [i, j] {
+                        let charge = (volume * 0.00004)
+                            .min(self.cities[k].wealth.max(0.))
+                            .min((150. - company.capital).max(0.));
+                        self.cities[k].wealth -= charge;
+                        company.capital += charge;
+                    }
+                }
+                let years = 1
+                    + u64::from(r.sea && a.infrastructure.min(b.infrastructure) < 0.9)
+                    + u64::from(path.cost / 480).min(6);
                 self.systems.freight.push(crate::systems::Shipment {
                     a: i,
                     b: j,
@@ -512,7 +549,9 @@ impl Sim {
                 });
             }
             if !closed && a.creed != b.creed {
-                if rand(&mut self.rng) < 0.008 && (a.devotion - b.devotion).abs() > 0.32 {
+                if rand(&mut self.rng) < 0.008 * path.contact
+                    && (a.devotion - b.devotion).abs() > 0.32
+                {
                     let (from, to, id) = if a.devotion > b.devotion {
                         (&*a, &mut *b, j)
                     } else {
@@ -547,6 +586,8 @@ impl Sim {
     }
 
     pub fn civic(&mut self) {
+        let seats = self.capitals();
+        let mut borders_changed = false;
         let y = self.year;
         let r = &mut self.rng;
         let log = &mut self.events;
@@ -784,8 +825,11 @@ impl Sim {
                     p.trust = 0.63;
                     p.grievance = 0.12;
                     c.wealth *= 0.8;
-                    if c.nation != i {
-                        c.nation = i;
+                    if seats[c.nation] != Some(i) {
+                        c.reclaim_rule(i, &seats, log, y);
+                        p.occupied = 0;
+                        self.politics.courts[i].resistance = 0.;
+                        borders_changed = true;
                         c.claim = y + 50;
                         "Separatist uprising"
                     } else if p.drill > 0.62 {
@@ -894,6 +938,9 @@ impl Sim {
                     )
                 }
             }
+        }
+        if borders_changed {
+            self.align_armies();
         }
     }
     pub fn milestones(&mut self) {
@@ -1128,9 +1175,8 @@ impl Sim {
             }
             "Vision" | "Miracle" | "Sacred site" | "Relic" | "Bless harvest" | "Open markets"
             | "Unify" | "Election" | "Crown heir" | "Fortify" | "Flank" | "Retreat"
-            | "Sabotage bridge" | "Rally" | "Protect" | "Guide migration" | "Reveal iron"
-            | "Restore ruins" | "Right flank" | "Reinforce center" | "Balanced"
-            | "Reconstruction" => {
+            | "Sabotage bridge" | "Rally" | "Protect" | "Reveal iron" | "Restore ruins"
+            | "Right flank" | "Reinforce center" | "Balanced" | "Reconstruction" => {
                 let i = city.ok_or("Select an inhabited place")?;
                 let c = &mut self.cities[i];
                 let p = &mut self.living.places[i];
@@ -1182,11 +1228,12 @@ impl Sim {
                         )
                     }
                     "Sabotage bridge" => {
+                        self.corridors.damage_bridges(i, y);
                         p.infrastructure = 0.09;
                         c.trade = 0.;
                         p.grievance += 0.3
                     }
-                    "Protect" | "Guide migration" => {
+                    "Protect" => {
                         c.sanctuary = y + 100;
                         c.peace = y + 100;
                         p.sanctuary = y + 100;
@@ -1302,8 +1349,11 @@ impl Sim {
                 self.living.finished.push(w)
             }
         }
+        self.release_lines();
         self.routes
             .retain(|r| self.cities[r.a].n > 0 && self.cities[r.b].n > 0);
+        self.prepare_corridors();
+        self.refresh_geography();
         self.align_armies();
     }
 }

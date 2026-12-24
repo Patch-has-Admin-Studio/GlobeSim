@@ -1,4 +1,4 @@
-use crate::{pop::*, world::*};
+use crate::{diplomacy::country_name, pop::*, world::*};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 pub const TECH: [&str; 36] = [
@@ -69,6 +69,23 @@ pub struct City {
     pub district: crate::district::District,
 }
 impl City {
+    pub(crate) fn reclaim_rule(
+        &mut self,
+        i: usize,
+        seats: &[Option<usize>],
+        log: &mut Vec<Event>,
+        year: u64,
+    ) {
+        let former = country_name(self.nation);
+        self.nation = i;
+        let country = country_name(i);
+        let story = if seats[i].is_some() {
+            format!("Broke from {former} and returned as the capital of {country}")
+        } else {
+            format!("Declared independence from {former} as the capital of {country}")
+        };
+        record(log, year, self, "Revolt", story);
+    }
     pub fn era(&self) -> usize {
         self.tech
             .iter()
@@ -139,9 +156,39 @@ impl City {
     }
 }
 pub fn invention(k: usize) -> String {
-    TECH.get(k)
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("Frontier research {}", k - 35))
+    TECH.get(k).map(|s| s.to_string()).unwrap_or_else(|| {
+        const DOMAINS: [&str; 8] = [
+            "Ocean",
+            "Lunar",
+            "Orbital",
+            "Polar",
+            "Desert",
+            "Stellar",
+            "Subsurface",
+            "Atmospheric",
+        ];
+        const SYSTEMS: [&str; 8] = [
+            "observatories",
+            "energy storage",
+            "water recovery",
+            "manufacturing",
+            "agriculture",
+            "habitats",
+            "transport",
+            "communications",
+        ];
+        let level = k - TECH.len();
+        let name = format!(
+            "{} {}",
+            DOMAINS[level % 8],
+            SYSTEMS[(level / 8 + level * 3) % 8]
+        );
+        if level >= 64 {
+            format!("{name} · generation {}", level / 64 + 1)
+        } else {
+            name
+        }
+    })
 }
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Event {
@@ -175,7 +222,7 @@ pub(crate) fn record(log: &mut Vec<Event>, year: u64, c: &City, kind: &str, stor
         tile: c.tile,
         nation: c.nation,
         kind: kind.into(),
-        text: format!("{} · {}", c.name, story),
+        text: format!("{} Â· {}", c.name, story),
         figure,
         impact: None,
     });
@@ -205,6 +252,14 @@ pub struct Sim {
     pub revision: u64,
     pub pop_tier: u8,
     #[serde(skip)]
+    pub network: crate::network::Network,
+    #[serde(skip)]
+    pub service: crate::service::Service,
+    #[serde(skip)]
+    pub front: crate::front::FrontOffice,
+    #[serde(skip)]
+    pub marches: crate::marches::Marches,
+    #[serde(skip)]
     pub living: crate::living::Living,
     #[serde(skip)]
     pub systems: crate::systems::Systems,
@@ -218,6 +273,16 @@ pub struct Sim {
     pub diplomacy: crate::diplomacy::Diplomacy,
     #[serde(skip)]
     pub colonial: crate::colonial::Colonial,
+    #[serde(skip)]
+    pub realms: crate::realms::Realms,
+    #[serde(skip)]
+    pub pioneers: crate::frontiers::Pioneers,
+    #[serde(skip)]
+    pub forces: crate::forces::Forces,
+    #[serde(skip)]
+    pub corridors: crate::corridors::Corridors,
+    #[serde(skip)]
+    pub(crate) navigation: std::cell::RefCell<crate::geography::Navigation>,
 }
 impl Sim {
     pub fn new(mut rng: u64) -> Self {
@@ -236,6 +301,10 @@ impl Sim {
             pollution: 0.,
             revision: 0,
             pop_tier: 0,
+            network: Default::default(),
+            service: Default::default(),
+            front: Default::default(),
+            marches: Default::default(),
             living: Default::default(),
             systems: Default::default(),
             politics: Default::default(),
@@ -243,6 +312,11 @@ impl Sim {
             labs: vec![],
             diplomacy: Default::default(),
             colonial: Default::default(),
+            navigation: Default::default(),
+            realms: Default::default(),
+            pioneers: Default::default(),
+            forces: Default::default(),
+            corridors: Default::default(),
         };
         for i in 0..18 {
             for _ in 0..50000 {
@@ -262,9 +336,9 @@ impl Sim {
         s
     }
     pub fn population(&self) -> u64 {
-        self.cities.iter().map(|c| c.n).sum::<u64>() + self.offworld()
+        self.cities.iter().map(|c| c.n).sum::<u64>() + self.offworld() + self.pioneers.at_sea()
     }
-    fn found(&mut self, tile: usize, n: u64, from: Option<usize>) {
+    pub(crate) fn found(&mut self, tile: usize, n: u64, from: Option<usize>) {
         let i = self.cities.len();
         let name = format!(
             "{}{}",
@@ -345,7 +419,17 @@ impl Sim {
             self.year,
             &c,
             "Foundation",
-            format!("{} settlers founded a new community", n),
+            if from.is_none() {
+                format!(
+                    "{n} settlers founded the capital of {}",
+                    country_name(c.nation)
+                )
+            } else {
+                format!(
+                    "{n} settlers established a new community in {}",
+                    country_name(c.nation)
+                )
+            },
         );
         c.develop(&self.tiles[tile], true);
         self.cities.push(c);
@@ -353,7 +437,9 @@ impl Sim {
     pub fn tick(&mut self) {
         self.living.finished.clear();
         self.year += 1;
+        self.rebuild_harvest();
         self.ecology();
+        let seats = self.capitals();
         let y = self.year;
         let r = &mut self.rng;
         let level = tier(self.cities.iter().map(|c| c.n).sum());
@@ -376,6 +462,9 @@ impl Sim {
             let fitness = ((temp + 20.) / 29.).clamp(0.18, 1.);
             let cap =
                 (11500. + c.tech.len() as f64 * 1900. + (c.era().min(30) as f64).powi(3) * 225.)
+                    * (1. + self.network.appeal(c.tile) * 0.048)
+                    * self.pioneers.yield_factor(i)
+                    * (1. + self.marches.harvest.get(i).copied().unwrap_or(0.).min(0.35))
                     * (resource[0] + 0.3 + weather + adaptation * 0.4 + c.trade)
                     * fitness
                     * (0.85 + 0.2 * c.district.harvest)
@@ -439,6 +528,7 @@ impl Sim {
             if rand(r)
                 < (0.002 + 0.003 * ambition + 0.001 * resource[2] + c.trade * 0.0045)
                     * self.labs[i].research_factor()
+                    * self.realms.research_support(i)
                     * (1. - c.damage.min(0.85))
                     * (0.84 + 0.25 * c.district.education)
                     * (0.9
@@ -469,12 +559,13 @@ impl Sim {
                 .max(0.);
             c.culture = (c.culture + (rand(r) - 0.5) * 0.013 / (1. + c.trade)).clamp(0., 1.);
             if rand(r) < 0.001 && c.trade < 0.12 {
-                c.dialect = y as u32 * 1000 + i as u32;
+                c.dialect = (y as u32).wrapping_mul(65536).wrapping_add(i as u32);
                 record(log, y, c, "Culture", "A distinct dialect took root".into())
             }
-            if c.nation != i && (c.n < 500 || rand(r) < 0.00035) {
-                c.nation = i;
-                record(log, y, c, "Revolt", "Declared independence".into())
+            if c.n > 0 && seats[c.nation] != Some(i) && (c.n < 500 || rand(r) < 0.00035) {
+                c.reclaim_rule(i, &seats, log, y);
+                self.politics.courts[i].resistance = 0.;
+                self.living.places[i].occupied = 0;
             }
             if c.n > 5500 && rand(r) < 0.0016 + (1. - c.food).max(0.) * 0.025 {
                 migrants.push(i)
@@ -507,7 +598,7 @@ impl Sim {
                         nation: c.nation,
                         kind: "Death".into(),
                         text: format!(
-                            "{} · Person {} died of age, succeeded by {}",
+                            "{} Â· Person {} died of age, succeeded by {}",
                             c.name,
                             u.id,
                             self.next + 1
@@ -558,9 +649,19 @@ impl Sim {
         }
         self.pollution = (self.pollution * 0.998 + emissions).min(8.);
         self.pop_tier = level;
+        self.voyage_year();
+        self.land_year();
+        let active = self.cities.iter().filter(|c| c.n > 0).count();
+        // An established world sends smaller waves. Ruins never consume space.
         for i in migrants {
-            if self.cities.len() >= 960 {
-                break;
+            if !self.can_expand(active) || self.cities[i].n < 5500 {
+                continue;
+            }
+            if self.cities[i].tech.contains(&3)
+                && rand(&mut self.rng) < 0.31
+                && self.launch_voyage(i).is_ok()
+            {
+                continue;
             }
             let source = self.cities[i].tile;
             let dest = self.tiles[source]
@@ -570,21 +671,35 @@ impl Sim {
                 .filter(|&j| {
                     self.tiles[j].h > 0.
                         && self.tiles[j].temp(y) > -8.
+                        && self.can_settle(i, j)
                         && !self.cities.iter().any(|c| c.tile == j && c.n > 0)
                 })
-                .max_by_key(|&j| (self.tiles[j].rain * 100.) as i32);
+                .max_by_key(|&j| self.site_value(i, j, 0));
             if let Some(j) = dest {
                 let n = self.cities[i].n / 8;
                 self.cities[i].n -= n;
+                self.marches.districts.remove(&j);
                 self.found(j, n, Some(i));
+                self.prepare_pioneers();
+                self.record_parent(i, false);
             }
         }
         self.prepare();
+        self.realm_year();
+        self.frontier_year();
+        self.prepare_corridors();
         self.foreign_year();
+        self.service_year();
+        self.rearm();
+        self.forces_year();
+        self.map_fronts();
         self.campaigns();
+        self.release_lines();
+        self.corridor_year();
         if y % 10 == 0 {
-            self.relations();
-            self.congress();
+            let control = self.control();
+            self.relations(&control);
+            self.meet(&control);
         }
         self.align_armies();
         self.research();
@@ -593,10 +708,13 @@ impl Sim {
         self.space_year();
         self.reconcile(true);
         self.commerce();
+        self.transport_year();
+        self.remember_year();
         self.milestones();
     }
 
     pub(crate) fn reconcile(&mut self, annual: bool) {
+        self.reconcile_provinces();
         self.pop_tier = tier(self.population());
         for c in &mut self.cities {
             if annual && c.n > 0 {
@@ -648,215 +766,231 @@ impl Sim {
             )
         }
     }
-    fn relations(&mut self) {
+    fn relations(&mut self, control: &crate::geography::Control) {
+        let links = self.trade_links();
+        let zones: BTreeSet<_> = links
+            .keys()
+            .filter(|&&[i, j]| self.demilitarized(i, j))
+            .copied()
+            .collect();
         let mut opponents = self.opponents();
         let y = self.year;
         let r = &mut self.rng;
         self.routes.clear();
-        for i in 0..self.cities.len() {
-            let a = &self.cities[i];
-            if a.n == 0 {
-                continue;
-            }
-            let p = self.tiles[a.tile].p;
-            let mut closest = [(2., usize::MAX); 3];
-            for (j, b) in self.cities.iter().enumerate() {
-                if j == i || b.n == 0 {
-                    continue;
-                }
-                let d = 1. - dot(p, self.tiles[b.tile].p);
-                if d < closest[2].0 {
-                    closest[2] = (d, j);
-                    closest.sort_by(|a, b| a.0.total_cmp(&b.0));
-                }
-            }
-            for (d, j) in closest {
-                if j <= i || j == usize::MAX {
-                    continue;
-                }
-                let (l, h) = self.cities.split_at_mut(j);
-                let (a, b) = (&mut l[i], &mut h[0]);
-                let (ta, tb) = (&self.tiles[a.tile], &self.tiles[b.tile]);
-                let sea = ta.habitat() == 0 || tb.habitat() == 0;
-                let reach = if a.era().max(b.era()) >= 10 {
-                    0.65
-                } else if sea && (a.tech.contains(&3) || b.tech.contains(&3)) {
-                    0.25
-                } else {
-                    0.045
-                };
-                if d > reach {
-                    continue;
-                }
-                let gap = (a.culture - b.culture).abs();
-                let value = ta
-                    .resources()
-                    .iter()
-                    .zip(tb.resources())
-                    .map(|(x, y)| (x - y).abs())
-                    .sum::<f64>()
-                    / (12. + d * 50.);
-                let pact =
-                    self.systems.towns[i].pact_until > y || self.systems.towns[j].pact_until > y;
-                let hostile = a.nation != b.nation
-                    && a.peace < y
-                    && b.peace < y
-                    && !self.diplomacy.protected(a.nation, b.nation);
-                let sanctions = self.diplomacy.sanctioned(a.nation, b.nation);
-                let pact = pact || self.diplomacy.free_trade(a.nation, b.nation);
-                let embargo = a.embargo > y || b.embargo > y;
-                let pi = &self.living.places[i];
-                let pj = &self.living.places[j];
-                let old_feud = self.politics.courts[i]
-                    .feud(j, y)
-                    .max(self.politics.courts[j].feud(i, y));
-                let factors = [
-                    ("an inherited feud", old_feud * 0.16),
-                    (
-                        "civil unrest",
-                        pi.grievance.max(pj.grievance).min(1.) * 0.039,
-                    ),
-                    (
-                        "a religious schism",
-                        if pi.creed != pj.creed && (pi.sacred || pj.sacred) {
-                            0.08
+        for ([i, j], path) in links {
+            let (l, h) = self.cities.split_at_mut(j);
+            let (a, b) = (&mut l[i], &mut h[0]);
+            let (ta, tb) = (&self.tiles[a.tile], &self.tiles[b.tile]);
+            let sea = path.sea;
+            let d = 1. - dot(ta.p, tb.p);
+            let border = control
+                .borders
+                .contains_key(&crate::diplomacy::pair(a.nation, b.nation));
+            let gap = (a.culture - b.culture).abs();
+            let value = ta
+                .resources()
+                .iter()
+                .zip(tb.resources())
+                .map(|(x, y)| (x - y).abs())
+                .sum::<f64>()
+                * path.trade
+                / (12. + d * 50.);
+            let pact = self.systems.towns[i].pact_until > y || self.systems.towns[j].pact_until > y;
+            let hostile = a.nation != b.nation
+                && !zones.contains(&[i, j])
+                && a.peace < y
+                && b.peace < y
+                && !self.diplomacy.protected(a.nation, b.nation);
+            let sanctions = self.diplomacy.sanctioned(a.nation, b.nation);
+            let pact = pact || self.diplomacy.free_trade(a.nation, b.nation);
+            let embargo = a.embargo > y || b.embargo > y;
+            let pi = &self.living.places[i];
+            let pj = &self.living.places[j];
+            let old_feud = self.politics.courts[i]
+                .feud(j, y)
+                .max(self.politics.courts[j].feud(i, y));
+            let pinch = self.network.contested(&path.path);
+            let dispute = pinch
+                .map(|(v, kind, _)| format!("control of the {kind} at region {v}"))
+                .unwrap_or_default();
+            let factors = [
+                (
+                    dispute.as_str(),
+                    pinch.map_or(0., |(_, _, shortage)| {
+                        if !pact
+                            && (embargo || sanctions || self.diplomacy.hostile(a.nation, b.nation))
+                        {
+                            0.05 + shortage * 0.17
                         } else {
                             0.
-                        },
-                    ),
-                    (
-                        "a resource monopoly",
-                        if (pi.deposits - pj.deposits).abs() > 12500. {
-                            0.016
-                        } else {
-                            0.
-                        },
-                    ),
-                    (
-                        "rival territorial claims",
-                        if a.claim.max(b.claim) > y { 0.42 } else { 0. },
-                    ),
-                    ("a trade blockade", if embargo { 0.2 } else { 0. }),
-                    (
-                        "dependence on imported steel",
-                        if embargo {
-                            0.28 * self.systems.towns[i].dependence[5]
-                                .max(self.systems.towns[j].dependence[5])
-                        } else {
-                            0.
-                        },
-                    ),
-                    ("food shortages", (1. - a.food.min(b.food)).max(0.) * 0.2),
-                    (
-                        "a religious schism",
-                        if a.faith.abs_diff(b.faith) > 8 {
-                            0.11
-                        } else {
-                            0.
-                        },
-                    ),
-                    (
-                        "control of mineral deposits",
-                        (ta.ore - tb.ore).abs() * 0.012,
-                    ),
-                    (
-                        "a contested mountain pass",
-                        if d < 0.01 && (ta.habitat() == 2 || tb.habitat() == 2) {
-                            0.025
-                        } else {
-                            0.
-                        },
-                    ),
-                    ("border friction", if d < 0.001 { 0.015 } else { 0.003 }),
-                    ("ideological differences", gap * 0.036),
-                ];
-                let risk = (if pact {
-                    0.45
-                } else if self.diplomacy.hostile(a.nation, b.nation) {
-                    1.8
-                } else {
-                    1.
-                }) * factors.iter().map(|(_, v)| v).sum::<f64>()
-                    * (0.68 + pi.leader.traits[2] * 0.5 + pj.leader.traits[7] * 0.16);
-                let cause = factors
-                    .into_iter()
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .unwrap()
-                    .0;
-                let busy = self
-                    .wars
-                    .iter()
-                    .any(|w| w.sides.contains(&i) || w.sides.contains(&j));
-                let flows = [0.; 5];
-                let nations = crate::diplomacy::pair(a.nation, b.nation);
-                let status = if opponents.contains(&nations) {
-                    "War"
-                } else if !busy && hostile && rand(r) < risk {
-                    opponents.insert(nations);
-                    for (place, env) in [(&*a, pi), (&*b, pj)] {
-                        if env.encounter > 0 && env.grievance > 0.12 {
-                            record(&mut self.events,y,place,"Grievance",format!("{} entered war with grievances after the {} intervention in year {}",env.leader.name,env.intervention,env.encounter))
                         }
-                    }
-                    self.wars.push(crate::war::Campaign::new(
-                        i,
-                        j,
-                        a,
-                        b,
-                        cause,
-                        y,
-                        &mut self.events,
-                    ));
-                    "War"
-                } else if sanctions {
-                    "Sanctions"
-                } else if embargo {
-                    "Blockade"
-                } else {
-                    let amount = if sea && (a.damage + b.damage) > 0.3 {
-                        value * 0.15
+                    }),
+                ),
+                ("an inherited feud", old_feud * 0.16),
+                (
+                    "civil unrest",
+                    pi.grievance.max(pj.grievance).min(1.) * 0.039,
+                ),
+                (
+                    "a religious schism",
+                    if pi.creed != pj.creed && (pi.sacred || pj.sacred) {
+                        0.08
                     } else {
-                        value
-                    };
-                    a.trade += amount;
-                    b.trade += amount;
-                    let delta = (b.culture - a.culture) * 0.025;
-                    a.culture += delta;
-                    b.culture -= delta;
-                    let (giver, receiver, donor) = if rand(r) < 0.5 {
-                        (&*a, &mut *b, i)
+                        0.
+                    },
+                ),
+                (
+                    "a resource monopoly",
+                    if (pi.deposits - pj.deposits).abs() > 12500. {
+                        0.016
                     } else {
-                        (&*b, &mut *a, j)
-                    };
-                    if rand(r) < 0.12 * self.labs[donor].openness(giver, y) {
-                        if let Some(&k) = giver.tech.difference(&receiver.tech).next() {
-                            receiver.tech.insert(k);
-                            record(
-                                &mut self.events,
-                                y,
-                                receiver,
-                                "Exchange",
-                                format!("Learned {} from {}", invention(k), giver.name),
-                            )
+                        0.
+                    },
+                ),
+                (
+                    "rival territorial claims",
+                    if a.claim.max(b.claim) > y { 0.42 } else { 0. },
+                ),
+                ("a trade blockade", if embargo { 0.2 } else { 0. }),
+                (
+                    "dependence on imported steel",
+                    if embargo {
+                        0.28 * self.systems.towns[i].dependence[5]
+                            .max(self.systems.towns[j].dependence[5])
+                    } else {
+                        0.
+                    },
+                ),
+                ("food shortages", (1. - a.food.min(b.food)).max(0.) * 0.2),
+                (
+                    "a religious schism",
+                    if a.faith.abs_diff(b.faith) > 8 {
+                        0.11
+                    } else {
+                        0.
+                    },
+                ),
+                (
+                    "control of mineral deposits",
+                    (ta.ore - tb.ore).abs() * 0.012,
+                ),
+                (
+                    "a contested mountain pass",
+                    if border && path.mountains { 0.025 } else { 0. },
+                ),
+                (
+                    "border friction",
+                    if border {
+                        if self.diplomacy.hostile(a.nation, b.nation) {
+                            0.04
+                        } else {
+                            0.018
                         }
-                    }
-                    if pact {
-                        "Free trade"
-                    } else if self.diplomacy.allied(a.nation, b.nation) {
-                        "Alliance"
                     } else {
-                        "Trade"
+                        0.003
+                    },
+                ),
+                (
+                    "a strategic resource embargo",
+                    self.corridors.pressure(i, j, embargo || sanctions),
+                ),
+                ("ideological differences", gap * 0.036),
+            ];
+            let risk = (if pact {
+                0.45
+            } else if self.diplomacy.hostile(a.nation, b.nation) {
+                1.8
+            } else {
+                1.
+            }) * factors.iter().map(|(_, v)| v).sum::<f64>()
+                * path.military
+                * (0.68 + pi.leader.traits[2] * 0.5 + pj.leader.traits[7] * 0.16);
+            let cause = factors
+                .into_iter()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap()
+                .0;
+            let busy = self
+                .wars
+                .iter()
+                .any(|w| w.sides.contains(&i) || w.sides.contains(&j));
+            let flows = [0.; 5];
+            let nations = crate::diplomacy::pair(a.nation, b.nation);
+            let status = if opponents.contains(&nations) {
+                "War"
+            } else if !busy && hostile && rand(r) < risk {
+                opponents.insert(nations);
+                for (place, env) in [(&*a, pi), (&*b, pj)] {
+                    if env.encounter > 0 && env.grievance > 0.12 {
+                        record(&mut self.events,y,place,"Grievance",format!("{} entered war with grievances after the {} intervention in year {}",env.leader.name,env.intervention,env.encounter))
                     }
+                }
+                // The fleet conducting a trade cannot be borrowed by its enemy.
+                let (source, target, attacker, defender) = if crate::travel::can_invade(a, &path)
+                    && (a.claim >= b.claim || !crate::travel::can_invade(b, &path))
+                {
+                    (i, j, &*a, &*b)
+                } else {
+                    (j, i, &*b, &*a)
                 };
-                self.routes.push(Route {
-                    a: i,
-                    b: j,
-                    status: status.into(),
-                    sea,
-                    value,
-                    flows,
-                });
-            }
+                self.wars.push(crate::war::Campaign::new(
+                    source,
+                    target,
+                    attacker,
+                    defender,
+                    cause,
+                    y,
+                    &mut self.events,
+                ));
+                "War"
+            } else if sanctions {
+                "Sanctions"
+            } else if embargo {
+                "Blockade"
+            } else {
+                let amount = if sea && (a.damage + b.damage) > 0.3 {
+                    value * 0.15
+                } else {
+                    value
+                };
+                a.trade += amount;
+                b.trade += amount;
+                let delta = (b.culture - a.culture) * 0.025 * path.contact;
+                a.culture += delta;
+                b.culture -= delta;
+                let (giver, receiver, donor) = if rand(r) < 0.5 {
+                    (&*a, &mut *b, i)
+                } else {
+                    (&*b, &mut *a, j)
+                };
+                if rand(r) < 0.12 * path.contact * self.labs[donor].openness(giver, y) {
+                    if let Some(&k) = giver.tech.difference(&receiver.tech).next() {
+                        receiver.tech.insert(k);
+                        record(
+                            &mut self.events,
+                            y,
+                            receiver,
+                            "Exchange",
+                            format!("Learned {} from {}", invention(k), giver.name),
+                        )
+                    }
+                }
+                if pact {
+                    "Free trade"
+                } else if self.diplomacy.allied(a.nation, b.nation) {
+                    "Alliance"
+                } else {
+                    "Trade"
+                }
+            };
+            self.routes.push(Route {
+                a: i,
+                b: j,
+                status: status.into(),
+                sea,
+                value,
+                flows,
+            });
         }
     }
     pub fn command(&mut self, cmd: &str, id: usize) -> Result<(), String> {
@@ -941,18 +1075,15 @@ impl Sim {
                         c.trade = 0.
                     }
                     "Rebellion" => {
-                        if c.nation == i {
-                            return Err("Select a settlement ruled by another city".into());
+                        let seats = self.capitals();
+                        let c = &mut self.cities[i];
+                        if seats[c.nation] == Some(i) {
+                            return Err("Choose a town outside the capital".into());
                         }
-                        c.nation = i;
+                        c.reclaim_rule(i, &seats, &mut self.events, y);
+                        self.politics.courts[i].resistance = 0.;
+                        self.living.places[i].occupied = 0;
                         c.claim = y + 50;
-                        record(
-                            &mut self.events,
-                            y,
-                            c,
-                            "Revolt",
-                            "Overthrew foreign rule".into(),
-                        )
                     }
                     "Rival claim" => {
                         c.claim = y + 80;
@@ -1086,7 +1217,7 @@ fn enemy_provinces_do_not_exchange_even_with_a_local_trade_pact() {
         let t = s.cities[i].tile;
         s.tiles[t].p = s.tiles[s.cities[2].tile].p.map(|v| -v);
     }
-    s.relations();
+    s.relations(&s.control());
     let r = s.routes.iter().find(|r| r.a == 2 && r.b == 3).unwrap();
     assert_eq!(r.status, "War");
     assert_eq!(s.cities[2].culture, 0.);

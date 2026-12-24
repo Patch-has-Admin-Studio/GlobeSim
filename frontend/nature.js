@@ -1,5 +1,5 @@
 import * as T from "./vendor/three.module.js";
-export function foliage(pine) {
+export function foliage(pine, mobile = false) {
   const v = [],
     colors = [],
     normals = [];
@@ -19,7 +19,8 @@ export function foliage(pine) {
       normals.push(...normal.toArray());
     }
   }
-  for (let i = 0; i < (pine ? 20 : 21); i++) {
+  const sides = mobile ? 4 : 6;
+  for (let i = 0; i < (mobile ? 12 : pine ? 20 : 21); i++) {
     const angle = i * 2.4,
       level = rand(),
       r = pine
@@ -30,23 +31,24 @@ export function foliage(pine) {
       (level - 0.5) * 0.83,
       Math.sin(angle) * r,
     );
-    const size = pine ? 0.23 - level * 0.14 : 0.19 + rand() * 0.09;
+    const size =
+      (pine ? 0.23 - level * 0.14 : 0.19 + rand() * 0.09) * (mobile ? 1.16 : 1);
     const top = center.clone().add(new T.Vector3(0, size * 1.26, 0)),
       bottom = center.clone().add(new T.Vector3(0, -size * 0.65, 0));
-    const ring = Array.from({ length: 6 }, (_, j) =>
+    const ring = Array.from({ length: sides }, (_, j) =>
       center
         .clone()
         .add(
           new T.Vector3(
-            Math.sin((j * Math.PI) / 3) * size,
+            Math.sin((j * Math.PI * 2) / sides) * size,
             (rand() - 0.6) * size,
-            Math.cos((j * Math.PI) / 3) * size,
+            Math.cos((j * Math.PI * 2) / sides) * size,
           ),
         ),
     );
-    for (let j = 0; j < 6; j++) {
+    for (let j = 0; j < sides; j++) {
       const a = ring[j],
-        b = ring[(j + 1) % 6];
+        b = ring[(j + 1) % sides];
       ivy
         .setRGB(1.03, 1.04, 0.84)
         .multiplyScalar(0.56 + rand() * 0.39 + level * 0.52);
@@ -66,10 +68,15 @@ export function foliage(pine) {
 export function meadows(root, t, shore, mountain, rand, add) {
   const grass = [],
     cols = [];
-  for (let i = 0; i < 12000; i++) {
+  for (let i = 0; i < (root.userData.mobile ? 5400 : 12000); i++) {
     const x = rand() * 42 - 21,
       z = rand() * 40 - 20;
-    if (Math.hypot(x, z) < 6 || z > shore(x) - 1.2 || rand() > t.rain + 0.23)
+    if (
+      Math.hypot(x, z) < 6 ||
+      z > shore(x) - 1.2 ||
+      Math.abs(x - root.userData.river(z)) < 2.2 ||
+      rand() > t.rain + 0.23
+    )
       continue;
     const h = 0.05 + rand() * 0.27,
       w = 0.035;
@@ -103,23 +110,15 @@ export function meadows(root, t, shore, mountain, rand, add) {
       );
   };
   const patch = new T.Mesh(g, mat);
-  const hemi = root.position.y < 0 ? -1 : 1;
-  const leafCycle = () => {
-    const time = performance.now() * 0.001;
+  root.userData.effects.push((time) => {
     season.value = time;
-    const warmth = hemi * Math.sin(time * 0.047);
-    const fall =
-      Math.max(0, -hemi * Math.cos(time * 0.047)) *
-      Math.min(1, Math.abs(root.position.y) * 2);
-    mat.color.setRGB(1 + 0.24 * fall, 0.9 + warmth * 0.09, 0.88 - 0.2 * fall);
-    if (root.userData.leaves)
-      root.userData.leaves.material.color.setRGB(
-        1 + fall * 2,
-        0.91 + 0.09 * warmth - 0.32 * fall,
-        0.86 - 0.45 * fall,
-      );
-  };
-  patch.onBeforeRender = leafCycle;
+    const { x: snow, y: autumn, z: summer } = root.userData.season.value;
+    mat.color.setRGB(
+      1 + 0.85 * autumn + snow,
+      0.94 + summer * 0.2 + snow,
+      0.8 - 0.24 * autumn + snow,
+    );
+  });
   patch.receiveShadow = true;
   root.add(patch);
   if (mountain) {
@@ -127,13 +126,19 @@ export function meadows(root, t, shore, mountain, rand, add) {
       const x = i - 21,
         z = -17 - 3 * Math.sin(i * 0.63);
       const h = 6 + Math.cos(i * 0.44) * 2 + rand() * 3;
+      if (Math.abs(x - root.userData.river(z)) < 5) continue;
       add("rock", x, h * 0.23, z, 5, h, 6, 0x746e67);
       if (h > 8) add("rock", x, h * 0.72, z, 3.8, 1.2, 4.4, 0xe5e9ef);
     }
   }
 }
 export function beach(root, shore) {
-  const geom = new T.PlaneGeometry(68, 10, 340, 12);
+  const geom = new T.PlaneGeometry(
+    480,
+    10,
+    root.userData.mobile ? 480 : 960,
+    10,
+  );
   geom.rotateX(-Math.PI / 2);
   const v = geom.attributes.position,
     colors = [];
@@ -160,51 +165,112 @@ export function beach(root, shore) {
   mesh.receiveShadow = true;
   root.add(mesh);
 }
-export function falls(root, curve) {
+// A single ribbon follows the thalweg, including the real upstream and
+// downstream elevations at the falls. Bank colors use the same strip.
+export const ledge = (z) => 6.5 / (1 + Math.exp(1.9 * (z + 9)));
+export function stream(root, curve, radius, shore, settled, cascade) {
   const positions = [],
-    colors = [];
-  for (let j = 0; j < 31; j++)
-    for (let i = 0; i <= 12; i++) {
-      const z = -17 + j * 0.62,
-        x = curve(z) + (i - 6) * 0.27;
-      const h = 0.3 + 6.5 / (1 + Math.exp(1.9 * (z + 9)));
-      positions.push(x, h, z);
-      colors.push(0.14, 0.52, 0.67);
+    uv = [],
+    indices = [];
+  const count = root.userData.mobile ? 5 : 8;
+  const cols = count * 2 + 1;
+  let row = 0;
+  for (
+    let z = -radius;
+    z <= radius;
+    z += Math.abs(z + 9) < 9 && cascade ? 0.2 : root.userData.mobile ? 1.1 : 0.7
+  ) {
+    const x = curve(z);
+    const top = cascade ? ledge(z) : 0;
+    const y = (settled ? 0.113 : 0.329) + top;
+    const span = settled ? 2.24 + 0.21 * Math.cos(z * 0.21) : 1.76;
+    for (let k = -count; k <= count; k++) {
+      const u = k / count;
+      positions.push(x + u * span, y, z);
+      uv.push(u, z - top * 0.61);
+      if (row && k > -count) {
+        const i = positions.length / 3 - 1;
+        indices.push(i - cols - 1, i - 1, i - cols, i - cols, i - 1, i);
+      }
     }
-  const geom = new T.BufferGeometry();
-  geom.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
-  geom.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-  const idx = [];
-  for (let j = 0; j < 30; j++)
-    for (let i = 0; i < 12; i++) {
-      const k = j * 13 + i;
-      idx.push(k, k + 13, k + 1, k + 1, k + 13, k + 14);
-    }
-  geom.setIndex(idx);
-  geom.computeVertexNormals();
-  const water = new T.Mesh(
-    geom,
-    new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide }),
-  );
+    row++;
+    if (z > shore(x) + 3) break;
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+  g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  g.setIndex(indices);
+  g.computeVertexNormals();
+  const mat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.34 });
+  const clock = { value: 0 };
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.flowTime = clock;
+    s.uniforms.localSeason = root.userData.season;
+    s.uniforms.banks = { value: settled ? 1 : 0 };
+    s.vertexShader =
+      "varying vec2 flowUV;varying float slope;\n" +
+      s.vertexShader.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nflowUV=uv;slope=1.-normal.y;",
+      );
+    s.fragmentShader =
+      "varying vec2 flowUV;varying float slope;uniform float flowTime,banks;uniform vec4 localSeason;\n" +
+      s.fragmentShader.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+float bank=abs(flowUV.x);
+float flow=flowUV.y-flowTime*1.24;
+float glint=.5+.5*sin(flow*7.+sin(flowUV.x*12.+flow*3.));
+float ripples=.5+.5*cos(flow*15.+flowUV.x*26.+glint*3.);
+float fade=1.-smoothstep(.04,.4,length(fwidth(flowUV)));
+vec3 fresh=mix(vec3(.023,.20,.245),vec3(.13,.43,.42),smoothstep(.32,.92,bank));
+fresh+=vec3(.093,.13,.11)*fade*glint*ripples;
+float foam=max(slope*1.9,.54*smoothstep(.54,.79,bank));
+fresh=mix(fresh,vec3(.73,.91,.98),clamp(foam*(.55+.43*glint),0.,1.));
+fresh=mix(fresh,vec3(.54,.733,.84),localSeason.x*.81);
+diffuseColor.rgb=mix(fresh,vec3(.45,.38,.215),banks*smoothstep(.7,.96,bank));
+`,
+      );
+  };
+  const water = new T.Mesh(g, mat);
+  water.receiveShadow = true;
   root.add(water);
+  root.userData.effects.push((time) => {
+    clock.value = time;
+  });
+  if (!cascade) return;
+  const drops = root.userData.mobile ? 72 : 154;
   const foam = new T.InstancedMesh(
-    new T.IcosahedronGeometry(0.13, 0),
-    new T.MeshBasicMaterial({ color: 0xe3f8ff }),
-    180,
+    new T.IcosahedronGeometry(0.12, 0),
+    new T.MeshBasicMaterial({
+      color: 0xe3f8ff,
+      transparent: true,
+      opacity: 0.67,
+      depthWrite: false,
+    }),
+    drops,
   );
   foam.frustumCulled = false;
-  const mat = new T.Matrix4();
+  const transform = new T.Matrix4();
   root.add(foam);
   root.userData.cascade = (time) => {
-    for (let i = 0; i < 180; i++) {
-      const f = (time * 0.8 + i * 0.618) % 1,
-        z = -11.5 + f * 5.6;
-      mat.makeTranslation(
-        curve(z) + Math.sin(i * 6.93) * 1.46,
-        0.39 + 6.5 / (1 + Math.exp(1.9 * (z + 9))),
-        z,
-      );
-      foam.setMatrixAt(i, mat);
+    for (let i = 0; i < drops; i++) {
+      const f = (time * 0.87 + i * 0.618) % 1;
+      const spray = i % 3 === 0;
+      const z = spray ? -6.94 + 2 * f : -11.28 + f * 4.85;
+      const y =
+        0.37 +
+        ledge(z) +
+        (spray ? Math.sin(f * Math.PI) * (0.63 + 0.31 * Math.sin(i)) : 0);
+      const r = spray ? 0.7 + f * 1.7 : 0.57;
+      transform
+        .makeScale(r, spray ? r : r * 2.8, r)
+        .setPosition(
+          curve(z) + Math.sin(i * 6.93) * (spray ? 1.88 : 1.45),
+          y,
+          z,
+        );
+      foam.setMatrixAt(i, transform);
     }
     foam.instanceMatrix.needsUpdate = true;
   };

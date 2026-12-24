@@ -9,7 +9,7 @@ function section(profile) {
     bevelEnabled: false,
   }).translate(0, 0, -0.5);
 }
-export function forms() {
+export function forms(mobile = false) {
   return {
     gable: section([
       [-0.5, 0],
@@ -33,7 +33,15 @@ export function forms() {
         Math.sin((i * Math.PI) / 12),
       ]),
     ),
-    dome: new T.SphereGeometry(0.5, 18, 8, 0, 2 * Math.PI, 0, Math.PI / 2)
+    dome: new T.SphereGeometry(
+      0.5,
+      mobile ? 11 : 18,
+      mobile ? 5 : 8,
+      0,
+      2 * Math.PI,
+      0,
+      Math.PI / 2,
+    )
       .scale(1, 2, 1)
       .translate(0, -0.5, 0),
     octagon: new T.CylinderGeometry(0.5, 0.5, 1, 8).rotateY(Math.PI / 8),
@@ -91,8 +99,13 @@ const wood = 0x563622,
 const sides = [-1, 1];
 export function heritage(c, d) {
   const b = d.city.district;
-  const branch = Math.floor((c.lineage - 1) / 64);
-  const motif = (branch + c.dialect) % 3;
+  const branch = Math.floor((Math.max(c.lineage || 1, 1) - 1) / 64);
+  const dialect = c.dialect || 0;
+  const motif = (branch + dialect) % 3;
+  const creed = d.society?.creed || c.creed || "";
+  let faith = 0;
+  for (const letter of creed)
+    faith = (Math.imul(faith, 31) + letter.charCodeAt(0)) >>> 0;
   const family = (branch + Math.floor(branch / 3)) % 3;
   const coast = d.zone === "Coast",
     mountain = d.zone === "Highlands";
@@ -104,16 +117,22 @@ export function heritage(c, d) {
         ? "court"
         : ["hearth", "garden", "reed"][family];
   const [name, note] = traditions[style];
-  const pigment = dyes[b.tint],
-    accent = dyes[(c.dialect + branch + 2) % 6];
-  const wall = {
-    Timber: 0xc4905d,
-    Stone: 0xb5ada1,
-    "Earth brick": 0xe5bb85,
-    Concrete: 0xd7d7c9,
-  }[b.material];
-  const roof = b.level === 0 ? (mountain ? 0x67594b : 0xb58245) : roofs[b.tint];
-  const genes = c.traits || d.city.units[0]?.genes || [];
+  const pigment = dyes[b.tint] ?? dyes[0],
+    accent = dyes[(dialect + branch + 2) % 6];
+  const wall =
+    {
+      Timber: 0xc4905d,
+      Stone: 0xb5ada1,
+      "Earth brick": 0xe5bb85,
+      Concrete: 0xd7d7c9,
+    }[b.material] ?? 0xc4905d;
+  const roof =
+    b.level === 0
+      ? mountain
+        ? 0x67594b
+        : 0xb58245
+      : (roofs[b.tint] ?? roofs[0]);
+  const genes = c.traits || d.city.units?.[0]?.genes || [];
   return {
     style,
     name,
@@ -121,6 +140,9 @@ export function heritage(c, d) {
     coast,
     mountain,
     motif,
+    faith: faith % 4,
+    sacred: !!d.society?.sacred,
+    livery: d.realm?.colors,
     pigment,
     accent,
     wall,
@@ -179,14 +201,26 @@ export function builder(add, p) {
     const box = (...args) => part("box", ...args);
     const tone = new T.Color(p.wall).multiplyScalar(0.82 + rand() * 0.26);
     const cover = new T.Color(p.roof)
-      .lerp(new T.Color(accent), camp ? 0.12 : 0.06)
+      .lerp(
+        new T.Color(accent),
+        camp ? 0.12 : 0.06 + 0.37 * Math.sin(x * 1.18 - z * 0.79) ** 2,
+      )
       .multiplyScalar(0.85 + rand() * 0.27);
-    const trim = rand() < 0.26 ? accent : pigment;
+    const trim =
+      (k === 11 || k === 3) && p.livery
+        ? p.livery[0]
+        : rand() < 0.26
+          ? accent
+          : pigment;
     const glass = modern ? 0x406377 : 0x35282a;
     const beam = modern ? 0x637078 : wood;
     const fancy = k === 3 || k === 8 || k === 9 || k === 11;
-    const w = size * (fancy ? 1.04 : 0.91),
-      d = size * (fancy ? 0.82 : 0.81);
+    const variant =
+      k === 0 && !camp ? (Math.floor(rand() * 5) + p.motif) % 5 : 0;
+    const w =
+        size *
+        (fancy ? 1.04 : variant === 1 ? 0.78 : variant === 2 ? 1.04 : 0.91),
+      d = size * (fancy ? 0.82 : variant === 2 ? 0.69 : 0.81);
     const height = camp
       ? fancy
         ? 1.08
@@ -377,7 +411,74 @@ export function builder(add, p) {
               ? 0.38
               : 0.43) *
         p.slope;
-      cap(0, y, 0, w, d, rise, cover, fancy);
+      if (variant === 1) {
+        // Two parallel ridges share a lower side wing. A projecting chimney
+        // anchors the gable, or the roof gains a sheltered wind scoop.
+        const shape = coast ? "sweep" : style === "reed" ? "vault" : "gable";
+        part(
+          shape,
+          -w * 0.16,
+          y + rise * 0.47,
+          0,
+          w * 0.92,
+          rise * 0.97,
+          d * 1.12,
+          cover,
+        );
+        part(
+          shape,
+          w * 0.35,
+          y + rise * 0.34,
+          0,
+          w * 0.58,
+          rise * 0.69,
+          d * 1.15,
+          trim,
+        );
+        box(
+          -w * 0.35,
+          y + rise * 0.57,
+          -d * 0.22,
+          0.2,
+          rise * 1.16,
+          0.26,
+          tone,
+        );
+        box(-w * 0.35, y + rise * 1.17, -d * 0.22, 0.27, 0.11, 0.34, beam);
+      } else if (variant === 2) {
+        // Recessed top floor with an open terrace and a shaded loggia.
+        box(0, y + 0.039, 0, w * 1.12, 0.13, d * 1.17, trim);
+        box(-w * 0.16, y + 0.33, -d * 0.08, w * 0.66, 0.59, d * 0.76, tone);
+        box(-w * 0.16, y + 0.37, d * 0.303, w * 0.49, 0.19, 0.031, glass);
+        cap(
+          -w * 0.16,
+          y + 0.63,
+          -d * 0.08,
+          w * 0.67,
+          d * 0.76,
+          rise * 0.47,
+          cover,
+        );
+        box(w * 0.38, y + 0.18, d * 0.37, w * 0.26, 0.19, d * 0.17, 0x59783c);
+      } else if (variant === 3 && modern && !mountain) {
+        // Flat solar canopy, water tank and planted roof edge.
+        box(0, y + 0.05, 0, w * 1.08, 0.14, d * 1.09, tone);
+        for (let j = 0; j < 3; j++)
+          box(
+            -w * 0.12,
+            y + 0.24,
+            d * (j - 1) * 0.246,
+            w * 0.66,
+            0.055,
+            d * 0.215,
+            0x254862,
+            0,
+            0.17,
+          );
+        part("round", w * 0.33, y + 0.33, -d * 0.25, 0.4, 0.51, 0.4, trim);
+        box(0, y + 0.174, d * 0.45, w * 0.99, 0.185, 0.13, 0x5d7c40);
+      } else
+        cap(0, y, 0, w, d, rise * (variant === 4 ? 1.29 : 1), cover, fancy);
       if (!circular) {
         if (near)
           for (let j = 0.38; j < height - 0.2; j += 0.65) {
@@ -387,6 +488,27 @@ export function builder(add, p) {
           }
         if (modern && height > 1.7)
           box(0, base + height * 0.64, 0, w + 0.05, 0.09, d + 0.05, trim);
+      } else if (!camp && near) {
+        // Recessed windows and a projecting belt follow the round facade.
+        const floors = modern && height > 1.84 ? 2 : 1;
+        for (let i = 1; i <= floors; i++) {
+          const sill = base + (height * (i - 0.24)) / floors;
+          part("round", 0, sill, 0, w * 1.032, 0.24, d * 1.032, glass);
+          part("round", 0, sill - 0.14, 0, w * 1.09, 0.08, d * 1.09, trim);
+        }
+        for (let j = 0; j < 6; j++) {
+          const a = (j * Math.PI) / 3 + 0.53;
+          box(
+            w * 0.483 * Math.sin(a),
+            base + height * 0.55,
+            d * 0.483 * Math.cos(a),
+            0.107,
+            height * 0.87,
+            0.11,
+            beam,
+            a,
+          );
+        }
       }
       if (!near && !fancy) return;
       const door = Math.min(height * 0.77, 0.88);
@@ -532,37 +654,138 @@ export function builder(add, p) {
       }
     }
     function tower() {
-      const h = 4 + rand() * 11,
-        round = style === "shell" || style === "reed" || style === "hearth";
-      const kind = round ? "octagon" : "box";
-      part(kind, 0, h / 2, 0, w, h, d, glass);
-      for (let j = 0.45; j < h; j += 0.68)
-        part(
-          kind,
-          0,
-          j,
-          0,
-          w + 0.11,
-          0.095,
-          d + 0.11,
-          j % 2 < 0.62 ? trim : tone,
-        );
-      for (const s of sides)
-        box(s * w * 0.37, h / 2, 0, 0.095, h, d + 0.086, tone);
-      if (p.greenery || era >= 17)
-        for (let j = 2; j < h; j += 2.72) {
-          box(0, j, 0, w + 0.25, 0.16, d + 0.25, 0x6d914e);
+      const h = 4.7 + rand() * 10.8;
+      const facade = [0x3a586c, 0x497674, 0x34455e, 0x64575b, 0x507685][
+        variant
+      ];
+      const shape =
+        variant === 1 || variant === 4 || circular ? "octagon" : "box";
+      const plants = p.greenery || era >= 17;
+      function section(u, y, width, depth, rise, bands) {
+        part(shape, u, y + rise * 0.5, 0, width, rise, depth, facade);
+        for (let j = 0; j < bands; j++) {
+          const level = y + (j * rise) / bands;
+          const garden = plants && j % 4 === 3;
+          const overhang = garden ? 0.23 : 0.09;
+          part(
+            shape,
+            u,
+            level + 0.079,
+            0,
+            width + overhang,
+            garden ? 0.156 : 0.099,
+            depth + overhang,
+            garden ? 0x608144 : j % 3 === 1 ? trim : tone,
+          );
         }
-      part(kind, 0, h + 0.1, 0, w + 0.2, 0.23, d + 0.2, trim);
-      cap(0, h + 0.2, 0, w * 0.73, d * 0.73, 0.7, cover);
+        part(
+          shape,
+          u,
+          y + rise + 0.06,
+          0,
+          width + 0.12,
+          0.13,
+          depth + 0.12,
+          trim,
+        );
+      }
+      lot.tower = variant;
+      if (variant === 1) {
+        // Successive setbacks step away from the street to reveal roof gardens.
+        for (let j = 0; j < 3; j++)
+          section(
+            w * (j - 1) * 0.074,
+            (h * j) / 3,
+            w * (1.21 - 0.275 * j),
+            d * (1.21 - 0.24 * j),
+            h / 3,
+            Math.ceil(h / 2.35),
+          );
+        part("thatch", w * 0.074, h + 0.41, 0, w * 0.65, 0.63, d * 0.7, cover);
+        part("round", w * 0.074, h + 1.08, 0, 0.087, 1.09, 0.087, ivory);
+      } else if (variant === 2) {
+        // Connected towers of different heights, one shared podium.
+        box(0, 0.53, 0, w * 1.15, 1.06, d * 1.16, tone);
+        for (const s of sides) {
+          const rise = (h - 1) * (s < 0 ? 0.71 : 1);
+          section(
+            s * w * 0.32,
+            1,
+            w * 0.45,
+            d * 0.83,
+            rise,
+            Math.ceil(rise / 0.83),
+          );
+        }
+        box(0, h * 0.51, 0, w * 0.68, 0.44, d * 0.51, trim);
+        box(0, h * 0.51, 0, w * 0.67, 0.25, d * 0.54, glass);
+      } else if (variant === 3) {
+        // Tall external fins and a sloping glass crown.
+        box(0, h * 0.48, 0, w, h * 0.96, d, facade);
+        for (const s of sides) {
+          for (const axis of [-0.48, -0.15, 0.15, 0.48]) {
+            const rise = h * (0.98 + 0.097 * axis);
+            box(
+              w * axis,
+              rise * 0.5,
+              s * d * 0.51,
+              0.096,
+              rise,
+              0.115,
+              axis > 0 ? tone : trim,
+            );
+          }
+          for (let j = 1; j < h - 0.41; j += 1.72)
+            box(s * w * 0.5, j, 0, 0.075, 0.22, d, accent);
+        }
+        box(0, h * 0.96, 0, w * 0.95, 0.77, d * 0.91, facade);
+        box(0, h * 0.96 + 0.38, 0, w * 1.15, 0.21, d * 1.11, tone, 0, 0.24);
+        box(0, h * 0.96 + 0.51, 0, w, 0.11, d * 0.87, 0x244362, 0, 0.24);
+      } else {
+        const height = variant === 4 ? h * 0.62 : h;
+        section(0, 0, w, d, height, Math.ceil(height / 0.72));
+        for (const s of sides)
+          box(s * w * 0.37, height * 0.5, 0, 0.094, height, d + 0.086, tone);
+        if (variant === 4) {
+          part("round", 0, height + 0.34, 0, w * 1.28, 0.47, d * 1.26, accent);
+          part("dome", 0, height + 1, 0, w * 1.16, 0.94, d * 1.19, cover);
+        } else cap(0, h + 0.15, 0, w * 0.79, d * 0.78, 0.83, cover);
+      }
     }
     if (k === 0 && level === 4 && near && Math.hypot(x, z) > 9 && rand() < 0.31)
       tower();
     else if (k === 0 || k === 3 || k === 9 || k === 11) {
       hall();
       if (k === 9) {
-        part("dome", 0, top + 0.16, 0, 0.89, 0.41, 0.89, gold);
-        box(0, top + 0.32, 0, 0.07, 0.67, 0.07, trim);
+        const base = top - 0.075;
+        const finish = p.sacred ? gold : trim;
+        part("octagon", 0, base, 0, 0.87, 0.36, 0.87, ivory);
+        if (p.faith === 1) {
+          for (const s of sides) {
+            part("round", s * 0.25, base + 0.51, 0, 0.18, 0.96, 0.18, finish);
+            part("cone", s * 0.25, base + 1.13, 0, 0.28, 0.52, 0.28, gold);
+          }
+          box(0, base + 0.63, 0, 0.84, 0.11, 0.13, ivory);
+        } else if (p.faith === 2) {
+          for (let j = 0; j < 3; j++)
+            part(
+              "cone",
+              0,
+              base + 0.32 + j * 0.34,
+              0,
+              1.27 - j * 0.28,
+              0.5,
+              1.27 - j * 0.28,
+              j === 1 ? gold : finish,
+            );
+        } else if (p.faith === 3) {
+          part("octagon", 0, base + 0.62, 0, 0.57, 1.04, 0.57, finish);
+          part("thatch", 0, base + 1.42, 0, 0.93, 0.72, 0.93, gold);
+        } else {
+          part("dome", 0, base + 0.42, 0, 1.09, 0.53, 1.09, gold);
+          box(0, base + 0.91, 0, 0.073, 0.67, 0.073, trim);
+        }
+        if (p.sacred) part("rock", 0, top + 0.11, 0, 0.4, 0.38, 0.4, gold);
       }
       if (k === 11)
         for (let i = -2; i <= 2; i++)

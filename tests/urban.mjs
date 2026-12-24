@@ -52,6 +52,18 @@ test("street curves change with region and always meet the industrial approaches
     }
   }
 });
+test("settlements taper to woodlots without losing their industrial approaches", () => {
+  for (const blocks of [7, 13]) {
+    const city = urbanPlan(c, region("Coast", false), blocks);
+    const { edge, fringe, parks } = city;
+    assert.equal(fringe(0, 0), 0);
+    assert.equal(fringe(edge, edge), 1);
+    assert.ok(parks.some((p) => p.kind === "woodlot"));
+    assert.ok(city.lots.every((l) => Math.hypot(l.gx, l.gz) < edge * 1.33));
+    assert.deepEqual(city.map(0, edge + 34), [0, edge + 34]);
+  }
+});
+
 test("zoning reserves unique lots, industrial sites face their supply and tours survive growth", () => {
   for (const blocks of [1, 4, 7, 13]) {
     const city = urbanPlan(c, region("Plains", true), blocks),
